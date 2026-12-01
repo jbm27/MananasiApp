@@ -76,7 +76,7 @@ export default function CardingPage({
   const canManage = currentUserDataEntryPermissions.has('carding-entry')
   const [showShiftEntry, setShowShiftEntry] = useState(false)
   const [showLineEntry, setShowLineEntry] = useState(false)
-  const [showRegister, setShowRegister] = useState(true)
+  const [showRegister, setShowRegister] = useState(false)
   const [showAttendance, setShowAttendance] = useState(false)
   const [editingShiftId, setEditingShiftId] = useState('')
   const [shiftDate, setShiftDate] = useState(dateTo)
@@ -92,7 +92,7 @@ export default function CardingPage({
   const [printableBales, setPrintableBales] = useState([])
   const [status, setStatus] = useState('')
   const [attendanceViewingEmployeeId, setAttendanceViewingEmployeeId] = useState('')
-  const [showTeamClock, setShowTeamClock] = useState(true)
+  const [showTeamClock, setShowTeamClock] = useState(false)
   const [clockingEmployeeId, setClockingEmployeeId] = useState('')
   const [clockStatus, setClockStatus] = useState('')
 

@@ -22,7 +22,6 @@ const EMPTY_FORM = {
   operatorIds: [],
   sourceStockCode: '',
   inputKg: '',
-  waterLitres: '',
 }
 
 function staffingWarnings(supervisorId, operatorCount) {
@@ -93,10 +92,10 @@ export default function PurificationPage({
   onClockEmployee,
 }) {
   const canManage = currentUserDataEntryPermissions.has('purification-entry')
-  const [showReceipts, setShowReceipts] = useState(true)
+  const [showReceipts, setShowReceipts] = useState(false)
   const [showEntry, setShowEntry] = useState(false)
   const [showOutput, setShowOutput] = useState(false)
-  const [showRuns, setShowRuns] = useState(true)
+  const [showRuns, setShowRuns] = useState(false)
   const [showAttendance, setShowAttendance] = useState(false)
   const [editingId, setEditingId] = useState('')
   const [form, setForm] = useState({ ...EMPTY_FORM, date: dateTo })
@@ -113,7 +112,7 @@ export default function PurificationPage({
     baleCount: '',
   })
   const [attendanceViewingEmployeeId, setAttendanceViewingEmployeeId] = useState('')
-  const [showTeamClock, setShowTeamClock] = useState(true)
+  const [showTeamClock, setShowTeamClock] = useState(false)
   const [clockingEmployeeId, setClockingEmployeeId] = useState('')
   const [clockStatus, setClockStatus] = useState('')
 
@@ -161,7 +160,6 @@ export default function PurificationPage({
     (sum, run) => sum + (Number(run.outputKg) > 0 ? Number(run.inputKg) || 0 : 0),
     0,
   )
-  const totalWater = filteredRuns.reduce((sum, run) => sum + (Number(run.waterLitres) || 0), 0)
   const overallEfficiency = weighedInputKg > 0 ? totalOutputKg / weighedInputKg : null
   const nextRunNumber = nextPurificationRunNumber(purificationRuns, form.date, form.shiftNumber)
   const runsAlreadyOnShift = purificationRuns.filter(
@@ -307,7 +305,6 @@ export default function PurificationPage({
       operatorIds: [...(run.operatorIds ?? [])],
       sourceStockCode: run.sourceStockCode ?? '',
       inputKg: run.inputKg > 0 ? String(run.inputKg) : '',
-      waterLitres: run.waterLitres > 0 ? String(run.waterLitres) : '',
     })
     setStatus('')
     setShowEntry(true)
@@ -333,7 +330,6 @@ export default function PurificationPage({
       operatorIds: form.operatorIds,
       sourceStockCode: form.sourceStockCode,
       inputKg: form.inputKg,
-      waterLitres: form.waterLitres,
     })
     if (!result.ok) {
       setStatus(result.message)
@@ -562,10 +558,6 @@ export default function PurificationPage({
           <h3>Efficiency</h3>
           <p>{formatEfficiencyRatio(overallEfficiency)}</p>
         </article>
-        <article className="card">
-          <h3>Water Consumed</h3>
-          <p>{Number(totalWater.toFixed(1)).toLocaleString()} L</p>
-        </article>
       </div>
 
       <CollapsibleSection
@@ -788,16 +780,6 @@ export default function PurificationPage({
               onChange={(event) => updateForm('inputKg', event.target.value)}
             />
           </label>
-          <label>
-            Water Used (L)
-            <input
-              type="number"
-              min="0"
-              step="0.1"
-              value={form.waterLitres}
-              onChange={(event) => updateForm('waterLitres', event.target.value)}
-            />
-          </label>
           <p className="inline-hint">
             {editingId
               ? `Editing shift ${form.shiftNumber} run ${
@@ -932,7 +914,6 @@ export default function PurificationPage({
                 <th>PUR Out</th>
                 <th>Out (kg)</th>
                 <th>Efficiency</th>
-                <th>Water (L)</th>
                 <th></th>
               </tr>
             </thead>
@@ -951,7 +932,6 @@ export default function PurificationPage({
                   <td>{run.outputStockCode || '—'}</td>
                   <td>{run.outputKg > 0 ? run.outputKg : 'Pending'}</td>
                   <td>{run.outputKg > 0 ? formatEfficiencyRatio(run.efficiency) : 'Pending'}</td>
-                  <td>{run.waterLitres > 0 ? run.waterLitres : '—'}</td>
                   <td>
                     {canManage ? (
                       <div className="record-edit-actions">
@@ -976,7 +956,7 @@ export default function PurificationPage({
               ))}
               {filteredRuns.length === 0 ? (
                 <tr>
-                  <td colSpan="11">No purification runs in this view.</td>
+                  <td colSpan="10">No purification runs in this view.</td>
                 </tr>
               ) : null}
             </tbody>

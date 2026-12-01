@@ -8969,7 +8969,7 @@ function StockPage({
   const [baleLabelStatus, setBaleLabelStatus] = useState('')
   const [silageLabelDialog, setSilageLabelDialog] = useState(null)
   const [stockDeleteDialog, setStockDeleteDialog] = useState(null)
-  const [showStockMovements, setShowStockMovements] = useState(true)
+  const [showStockMovements, setShowStockMovements] = useState(false)
   const canDeleteStockRecords = canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)
   const showAbsoluteStock = selectedBatchFilter === 'absolute'
   const filteredDryingRecords =
@@ -12140,6 +12140,10 @@ function App() {
         input.outputKg === undefined || input.outputKg === null
           ? (existing?.outputKg ?? '')
           : input.outputKg,
+      waterLitres:
+        input.waterLitres === undefined || input.waterLitres === null
+          ? (existing?.waterLitres ?? '')
+          : input.waterLitres,
     })
     if (production.error) {
       return { ok: false, message: production.error }

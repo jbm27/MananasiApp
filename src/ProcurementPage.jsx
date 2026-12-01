@@ -247,7 +247,7 @@ export default function ProcurementPage({
     authorised: false,
     finalised: false,
   })
-  const [myApprovalsOpen, setMyApprovalsOpen] = useState(true)
+  const [myApprovalsOpen, setMyApprovalsOpen] = useState(false)
   const [costSummaryOpen, setCostSummaryOpen] = useState(false)
   const [limitsFormOpen, setLimitsFormOpen] = useState(false)
 
