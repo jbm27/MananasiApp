@@ -7,10 +7,15 @@ import {
   cardedBaleCode,
   cardedGrade,
   cardedStockRoot,
+  cutGrade,
+  cutStockCode,
   formatDisplayDate,
   formatEfficiencyRatio,
+  isCutLooseStockCode,
   isPurLooseStockCode,
+  lengthFromCutStockCode,
   normalizeBatchNumber,
+  parseFibreLength,
 } from './fibreFinishing.js'
 
 function staffingWarnings(attendantCount) {
@@ -21,17 +26,17 @@ function staffingWarnings(attendantCount) {
   return warnings
 }
 
-function purOptionsForEntry(looseStockOptions, selectedBatchFilter, currentCode, reserved) {
-  const purOptions = (looseStockOptions ?? []).filter((item) => isPurLooseStockCode(item.stockCode))
+function stockOptionsForEntry(looseStockOptions, selectedBatchFilter, currentCode, reserved, matches) {
+  const matching = (looseStockOptions ?? []).filter((item) => matches(item.stockCode))
   const filtered =
     selectedBatchFilter === 'all'
-      ? [...purOptions]
-      : purOptions.filter((item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter)
+      ? [...matching]
+      : matching.filter((item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter)
   for (const code of [currentCode, reserved?.code].filter(Boolean)) {
-    if (filtered.some((item) => item.stockCode === code)) {
+    if (!matches(code) || filtered.some((item) => item.stockCode === code)) {
       continue
     }
-    const existing = purOptions.find((item) => item.stockCode === code)
+    const existing = matching.find((item) => item.stockCode === code)
     filtered.push(
       existing ?? {
         stockCode: code,
@@ -57,7 +62,10 @@ export default function CardingPage({
   employees,
   clockedInIds,
   cardingShifts,
+  cuttingRecords = [],
   looseStockOptions,
+  onSaveCuttingRecord,
+  onDeleteCuttingRecord,
   onSaveCardingShift,
   onDeleteCardingShift,
   onSaveCardingLine,
@@ -74,6 +82,7 @@ export default function CardingPage({
   onClockEmployee,
 }) {
   const canManage = currentUserDataEntryPermissions.has('carding-entry')
+  const [showCutting, setShowCutting] = useState(false)
   const [showShiftEntry, setShowShiftEntry] = useState(false)
   const [showLineEntry, setShowLineEntry] = useState(false)
   const [showRegister, setShowRegister] = useState(false)
@@ -95,6 +104,10 @@ export default function CardingPage({
   const [showTeamClock, setShowTeamClock] = useState(false)
   const [clockingEmployeeId, setClockingEmployeeId] = useState('')
   const [clockStatus, setClockStatus] = useState('')
+  const [cutSourceStockCode, setCutSourceStockCode] = useState('')
+  const [cutQuantityKg, setCutQuantityKg] = useState('')
+  const [cutLength, setCutLength] = useState('')
+  const [cuttingStatus, setCuttingStatus] = useState('')
 
   const clockedInSupervisors = employees
     .filter(
@@ -161,10 +174,37 @@ export default function CardingPage({
     return Number.isFinite(value) && value > 0 ? sum + value : sum
   }, 0)
   const editingLine = activeShift?.lines?.find((line) => line.id === editingLineId)
-  const purOptions = purOptionsForEntry(looseStockOptions, selectedBatchFilter, sourceStockCode, {
-    code: editingLine?.sourceStockCode ?? '',
-    kg: Number(editingLine?.inputKg) || 0,
-  })
+  const cutLengthOnShift = activeShift?.fibreLength
+  const cutOptions = stockOptionsForEntry(
+    looseStockOptions,
+    selectedBatchFilter,
+    sourceStockCode,
+    {
+      code: editingLine?.sourceStockCode ?? '',
+      kg: Number(editingLine?.inputKg) || 0,
+    },
+    (code) => isCutLooseStockCode(code) && lengthFromCutStockCode(code) === parseFibreLength(cutLengthOnShift),
+  )
+  const purOptions = stockOptionsForEntry(
+    looseStockOptions,
+    selectedBatchFilter,
+    cutSourceStockCode,
+    null,
+    isPurLooseStockCode,
+  )
+  const previewCutCode =
+    cutSourceStockCode && parseFibreLength(cutLength)
+      ? cutStockCode(batchFromTraceableStockCode(cutSourceStockCode), cutLength)
+      : ''
+  const filteredCuts = (
+    selectedBatchFilter === 'all'
+      ? cuttingRecords.filter((record) => record.date >= dateFrom && record.date <= dateTo)
+      : cuttingRecords.filter(
+          (record) => normalizeBatchNumber(record.batchNumber) === selectedBatchFilter,
+        )
+  )
+    .slice()
+    .sort((a, b) => b.date.localeCompare(a.date) || a.outputStockCode.localeCompare(b.outputStockCode))
   const supervisorChoices = editingShiftId ? allSupervisors : clockedInSupervisors
   const attendantChoices = editingShiftId ? allAttendants : clockedInAttendants
   const lengthLocked =
@@ -272,6 +312,38 @@ export default function CardingPage({
     )
     setStatus('')
     setShowLineEntry(true)
+  }
+
+  function handleSaveCut(event) {
+    event.preventDefault()
+    if (!canManage) {
+      setCuttingStatus('You do not have permission to record cutting.')
+      return
+    }
+    const result = onSaveCuttingRecord?.({
+      sourceStockCode: cutSourceStockCode,
+      quantityKg: cutQuantityKg,
+      fibreLength: cutLength,
+    })
+    setCuttingStatus(result?.message ?? '')
+    if (!result?.ok) {
+      return
+    }
+    setCutQuantityKg('')
+  }
+
+  function handleDeleteCut(record) {
+    if (!canManage) {
+      return
+    }
+    const confirmed = window.confirm(
+      `Remove the cut of ${record.quantityKg} kg from ${record.sourceStockCode} into ${record.outputStockCode}? Stock will be reversed.`,
+    )
+    if (!confirmed) {
+      return
+    }
+    const result = onDeleteCuttingRecord?.(record.id)
+    setCuttingStatus(result?.message ?? '')
   }
 
   function handleSaveShift(event) {
@@ -402,10 +474,11 @@ export default function CardingPage({
     <section className="panel">
       <h2>Cutting and carding</h2>
       <p>
-        Purified fibre is cut and carded on a shift. Set the fibre length when the shift starts.
-        Each bound bale is weighed and coded, for example 2026-024-CAR40-86 for an 86 kg bale of
-        40 mm fibre from batch 2026-024. Stock lists those bales together as 2026-024-CAR40.
-        Efficiency is carded kg / purified kg.
+        Purified fibre is cut to a length first. 100 kg of 2026-024-PUR cut to 40 mm becomes
+        2026-024-CUT40. Carding then takes that cut stock, so CUT40 becomes CAR40. Set the fibre
+        length when the carding shift starts. Each bound bale is weighed and coded, for example
+        2026-024-CAR40-86 for an 86 kg bale. Stock lists those bales together as 2026-024-CAR40.
+        Efficiency is carded kg divided by the cut fibre that went in.
       </p>
 
       <div className="form-grid">
@@ -457,6 +530,101 @@ export default function CardingPage({
           <p>{formatEfficiencyRatio(overallEfficiency)}</p>
         </article>
       </div>
+
+      <CollapsibleSection
+        title="Cut fibre"
+        isOpen={showCutting}
+        onToggle={() => setShowCutting((prev) => !prev)}
+      >
+        {canManage ? (
+          <form className="form-grid" onSubmit={handleSaveCut}>
+            <label>
+              Purified stock
+              <select
+                value={cutSourceStockCode}
+                onChange={(event) => setCutSourceStockCode(event.target.value)}
+              >
+                <option value="">Select PUR stock code</option>
+                {purOptions.map((option) => (
+                  <option key={option.stockCode} value={option.stockCode}>
+                    {option.stockCode} ({Number(option.totalKg).toLocaleString()} kg)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Quantity (kg)
+              <input
+                type="number"
+                min="0"
+                step="0.1"
+                value={cutQuantityKg}
+                onChange={(event) => setCutQuantityKg(event.target.value)}
+              />
+            </label>
+            <label>
+              Fibre length (mm)
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={cutLength}
+                onChange={(event) => setCutLength(event.target.value)}
+              />
+            </label>
+            <p className="inline-hint">
+              {previewCutCode
+                ? `${cutQuantityKg ? `${Number(cutQuantityKg).toLocaleString()} kg of ` : ''}${cutSourceStockCode} cut to ${cutLength} mm is stocked as ${previewCutCode}.`
+                : 'Choose the purified stock and the length. 40 mm from 2026-024-PUR is stocked as 2026-024-CUT40.'}
+            </p>
+            <div className="record-edit-actions">
+              <button type="submit">Cut fibre</button>
+            </div>
+          </form>
+        ) : (
+          <p className="inline-hint">You do not have permission to record cutting.</p>
+        )}
+        {cuttingStatus ? <div className="placeholder">{cuttingStatus}</div> : null}
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>PUR</th>
+                <th>kg</th>
+                <th>Cut stock</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredCuts.map((record) => (
+                <tr key={record.id}>
+                  <td>{formatDisplayDate(record.date)}</td>
+                  <td>{record.sourceStockCode}</td>
+                  <td>{record.quantityKg}</td>
+                  <td>{record.outputStockCode || cutGrade(record.fibreLength)}</td>
+                  <td>
+                    {canManage ? (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => handleDeleteCut(record)}
+                      >
+                        Delete
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+              {filteredCuts.length === 0 ? (
+                <tr>
+                  <td colSpan="5">No cut fibre in this view.</td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      </CollapsibleSection>
 
       <CollapsibleSection
         title={editingShiftId ? 'Edit Shift' : 'Start Shift'}
@@ -524,8 +692,8 @@ export default function CardingPage({
           </label>
           <p className="inline-hint">
             {fibreLength
-              ? `All fibre on this shift will be stocked as ${cardedGrade(fibreLength) || 'CAR…'}.`
-              : 'Enter the length once for the shift. Every output on the shift uses it.'}
+              ? `All fibre on this shift is taken from ${cutGrade(fibreLength) || 'CUT…'} and stocked as ${cardedGrade(fibreLength) || 'CAR…'}.`
+              : 'Enter the length once for the shift. Output is taken from cut fibre of that length.'}
             {lengthLocked ? ' Length is fixed because carded output has already been recorded.' : ''}
             {' '}Leave the supervisor blank when the line is running without one.
           </p>
@@ -579,10 +747,12 @@ export default function CardingPage({
             </select>
           </label>
           <label>
-            Purified Fibre Stock
+            Cut fibre stock
             <select value={sourceStockCode} onChange={(event) => setSourceStockCode(event.target.value)}>
-              <option value="">Select PUR stock code</option>
-              {purOptions.map((option) => (
+              <option value="">
+                {activeShift ? `Select ${cutGrade(activeShift.fibreLength) || 'CUT'} stock code` : 'Select CUT stock code'}
+              </option>
+              {cutOptions.map((option) => (
                 <option key={option.stockCode} value={option.stockCode}>
                   {option.stockCode} ({Number(option.totalKg).toLocaleString()} kg)
                 </option>
@@ -590,7 +760,7 @@ export default function CardingPage({
             </select>
           </label>
           <label>
-            Purified Fibre In (kg)
+            Cut fibre in (kg)
             <input
               type="number"
               min="0"
@@ -627,7 +797,9 @@ export default function CardingPage({
               ? `These bales will be listed together as ${previewRoot}${
                   previewOutputKg > 0 ? ` (${previewOutputKg.toLocaleString()} kg)` : ''
                 }.`
-              : 'Choose a shift and a PUR stock code to see the bale codes.'}
+              : activeShift
+                ? `Choose ${cutGrade(activeShift.fibreLength) || 'CUT'} stock to see the bale codes.`
+                : 'Choose a shift and cut-fibre stock to see the bale codes.'}
             {previewBales.length > 0 ? ` Labels: ${previewBales.join(', ')}.` : ''}
             {inputKg && previewOutputKg > 0
               ? ` Efficiency ${formatEfficiencyRatio(efficiencyPreview(inputKg, previewOutputKg))}.`
@@ -693,7 +865,7 @@ export default function CardingPage({
                 <table>
                   <thead>
                     <tr>
-                      <th>PUR In</th>
+                      <th>CUT In</th>
                       <th>In (kg)</th>
                       <th>CAR Out</th>
                       <th>Out (kg)</th>

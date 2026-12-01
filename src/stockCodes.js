@@ -1,6 +1,6 @@
 /** Fibre stock codes are batch + grade. The decorticator is not part of the code. */
 
-const FIBRE_GRADE = /^(UBR|BRS|TOW|PPUR|PUR|CAR\d+)$/
+const FIBRE_GRADE = /^(UBR|BRS|TOW|PPUR|PUR|CUT\d+|CAR\d+)$/
 
 export function normalizeBatchNumber(batchNumber) {
   const [yearPart, fieldPart] = String(batchNumber ?? '').split('-')
@@ -236,5 +236,10 @@ export function migrateFibreStockCodes(data) {
             : shift.lines,
         }))
       : data.cardingShifts,
+    cuttingRecords: Array.isArray(data.cuttingRecords)
+      ? data.cuttingRecords.map((record) =>
+          migrateLooseStockRecord(record, ['sourceStockCode', 'outputStockCode']),
+        )
+      : data.cuttingRecords,
   }
 }

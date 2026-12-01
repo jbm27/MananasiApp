@@ -1,7 +1,9 @@
 import {
   applyFinishingStock,
   appendFinishingMovements,
+  appendCuttingMovements,
   appendPurificationReceiptMovements,
+  applyCuttingStock,
   applyPurificationReceipts,
   collectCardedStockRows,
   isBaleHeldInStock,
@@ -58,7 +60,7 @@ export function getStockDashboardCategory(row) {
   if (last === 'PUR') {
     return 'purLoose'
   }
-  if (/^CAR\d+$/.test(last) || row?.stockForm === 'Carded') {
+  if (/^CAR\d+$/.test(last) || /^CUT\d+$/.test(last) || row?.stockForm === 'Carded') {
     return null
   }
   const gradeIndex = parts.findIndex((part) => part === 'UBR' || part === 'BRS' || part === 'TOW')
@@ -108,7 +110,7 @@ export function getProductSuffixFromStockCode(stockCode, stockForm) {
       return gradeMatch[1]
     }
   }
-  const looseMatch = code.match(/-(UBR|BRS|TOW|PPUR|PUR)$/)
+  const looseMatch = code.match(/-(UBR|BRS|TOW|PPUR|PUR|CUT\d+)$/)
   if (looseMatch) {
     return looseMatch[1]
   }
@@ -138,6 +140,7 @@ export function computeAbsoluteStockCatalog({
   purificationRuns = [],
   cardingShifts = [],
   purificationReceipts = [],
+  cuttingRecords = [],
 }) {
   const stockMap = {}
 
@@ -192,6 +195,7 @@ export function computeAbsoluteStockCatalog({
   })
 
   applyPurificationReceipts(stockMap, purificationReceipts)
+  applyCuttingStock(stockMap, cuttingRecords)
   applyFinishingStock(stockMap, purificationRuns, cardingShifts)
 
   invoiceStockIssues.forEach((issue) => {
@@ -585,6 +589,7 @@ export function buildStockMovements({
   purificationRuns = [],
   cardingShifts = [],
   purificationReceipts = [],
+  cuttingRecords = [],
 } = {}) {
   const movements = []
   const groupedMovements = new Map()
@@ -695,6 +700,7 @@ export function buildStockMovements({
   })
 
   appendPurificationReceiptMovements(movements, purificationReceipts)
+  appendCuttingMovements(movements, cuttingRecords)
   appendFinishingMovements(movements, purificationRuns, cardingShifts)
 
   const balingSeriesByGroup = balingRecords.reduce((map, item) => {

@@ -125,14 +125,17 @@ import {
 import PurificationPage from './PurificationPage.jsx'
 import CardingPage from './CardingPage.jsx'
 import {
+  applyCuttingStock,
   applyFinishingStock,
   applyPurificationReceipts,
   balancesByStockCode,
   cardingLineStockDeltas,
+  cuttingStockDeltas,
   collectCardedStockRows,
   describeCardedSaleShortfall,
   describeStockShortfall,
   summarizeCardedDashboard,
+  summarizeCutDashboard,
   findCardingShiftConflict,
   findPurificationRunConflict,
   finishingRecordsForStockView,
@@ -141,6 +144,7 @@ import {
   nextPurificationRunNumber,
   normalizeCardingLine,
   normalizeCardingShiftIdentity,
+  normalizeCuttingRecord,
   normalizePurificationProduction,
   normalizePurificationReceipt,
   selectBalesToBreak,
@@ -307,7 +311,7 @@ const DATA_ENTRY_PERMISSION_LABELS = {
   'drying-entry': 'Drying entries',
   'brushing-entry': 'Brushing stock and outputs entry',
   'purification-entry': 'Purification run entry',
-  'carding-entry': 'Carding shift and output entry',
+  'carding-entry': 'Cutting and carding entry',
   'baling-entry': 'Baling creation',
   'silage-entry': 'Silage bag creation',
   'stock-delete': 'Delete stock records',
@@ -778,7 +782,7 @@ function getEmployeePermissionSummary(role) {
   if (role === 'brusher') return 'Brushing line operations and attendance tracking'
   if (role === 'reactor-supervisor') return 'Can record reactor runs, fibre masses, and water use'
   if (role === 'reactor-operator') return 'Reactor operations and attendance tracking'
-  if (role === 'carding-supervisor') return 'Can start carding shifts and record purified fibre in and carded fibre out'
+  if (role === 'carding-supervisor') return 'Can cut purified fibre and record carding shifts, cut fibre in, and carded fibre out'
   if (role === 'carding-attendant') return 'Carding line operations and attendance tracking'
   if (role === 'baling-supervisor') return 'Can convert BRS stock into coded bales'
   if (role === 'baler') return 'Bale compression and barcode label operations'
@@ -8950,6 +8954,7 @@ function StockPage({
   brushingDailyRecords,
   purificationRuns = [],
   purificationReceipts,
+  cuttingRecords = [],
   cardingShifts = [],
   balingRecords,
   silageRecords,
@@ -9004,6 +9009,14 @@ function StockPage({
     dateFrom,
     dateTo,
   })
+  const cuttingRecordList = cuttingRecords ?? []
+  const filteredCuttingRecords = showAbsoluteStock
+    ? cuttingRecordList
+    : selectedBatchFilter === 'all'
+      ? cuttingRecordList.filter((item) => item.date >= dateFrom && item.date <= dateTo)
+      : cuttingRecordList.filter(
+          (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
+        )
   const receiptRecords = purificationReceipts ?? []
   const filteredReceipts = showAbsoluteStock
     ? receiptRecords
@@ -9069,6 +9082,7 @@ function StockPage({
     stockMap[sourceCode].movements += 1
   })
   applyPurificationReceipts(stockMap, filteredReceipts, { countMovements: true })
+  applyCuttingStock(stockMap, filteredCuttingRecords, { countMovements: true })
   applyFinishingStock(
     stockMap,
     filteredFinishing.purificationRuns,
@@ -9157,6 +9171,7 @@ function StockPage({
   })
   const totalAvailableKg = Number(stockRows.reduce((sum, row) => sum + row.totalKg, 0).toFixed(1))
   const stockSummary = summarizeStockDashboard(stockRows)
+  const cutSummary = summarizeCutDashboard(stockRows)
   const cardedSummary = summarizeCardedDashboard(stockRows)
 
   const stockMovements = useMemo(() => {
@@ -9170,6 +9185,7 @@ function StockPage({
       invoiceDocuments,
       purificationRuns,
       purificationReceipts,
+      cuttingRecords,
       cardingShifts,
     })
     return allMovements.filter((movement) => {
@@ -9194,6 +9210,7 @@ function StockPage({
     invoiceDocuments,
     purificationRuns,
     purificationReceipts,
+    cuttingRecords,
     cardingShifts,
     showAbsoluteStock,
     selectedBatchFilter,
@@ -9385,6 +9402,12 @@ function StockPage({
             <p>{stockSummary[category.key].toLocaleString()} kg</p>
           </article>
         ))}
+        {cutSummary.map((item) => (
+          <article className="card" key={item.key}>
+            <h3>{item.label}</h3>
+            <p>{item.totalKg.toLocaleString()} kg</p>
+          </article>
+        ))}
         {cardedSummary.map((item) => (
           <article className="card" key={item.key}>
             <h3>{item.label}</h3>
@@ -9404,7 +9427,9 @@ function StockPage({
         bales share a root code: 2026-024-CAR40-86 and 2026-024-CAR40-84 are listed together as
         2026-024-CAR40. The summary cards add every batch of the same length, so CAR40 is one
         total. Fibre received for purification is held as PPUR for the batch (for example
-        2026-024-PPUR).
+        2026-024-PPUR). Cut fibre is the length grade, for example 2026-024-CUT40, and that is
+        what carding uses. The summary cards add every batch of the same cut length, so CUT40 is
+        one total.
       </p>
 
       <div className="form-grid">
@@ -10671,6 +10696,9 @@ function hydrateAppState(data, setters) {
   if (Array.isArray(hydratedData.purificationReceipts)) {
     setters.setPurificationReceipts(hydratedData.purificationReceipts)
   }
+  if (Array.isArray(hydratedData.cuttingRecords)) {
+    setters.setCuttingRecords(hydratedData.cuttingRecords)
+  }
   if (Array.isArray(hydratedData.cardingShifts)) {
     setters.setCardingShifts(hydratedData.cardingShifts)
   }
@@ -10777,6 +10805,7 @@ function App() {
   const [brushingDailyRecords, setBrushingDailyRecords] = useState([])
   const [purificationRuns, setPurificationRuns] = useState([])
   const [purificationReceipts, setPurificationReceipts] = useState([])
+  const [cuttingRecords, setCuttingRecords] = useState([])
   const [cardingShifts, setCardingShifts] = useState([])
   const [balingRecords, setBalingRecords] = useState([])
   const [balingAssignments, setBalingAssignments] = useState([])
@@ -10819,6 +10848,7 @@ function App() {
       setBrushingDailyRecords,
       setPurificationRuns,
       setPurificationReceipts,
+      setCuttingRecords,
       setCardingShifts,
       setBalingRecords,
       setBalingAssignments,
@@ -10871,6 +10901,7 @@ function App() {
         brushingDailyRecords,
         purificationRuns,
         purificationReceipts,
+        cuttingRecords,
         cardingShifts,
         balingRecords,
         balingAssignments,
@@ -10911,6 +10942,7 @@ function App() {
       brushingDailyRecords,
       purificationRuns,
       purificationReceipts,
+      cuttingRecords,
       cardingShifts,
       balingRecords,
       balingAssignments,
@@ -11060,6 +11092,7 @@ function App() {
       stockMap[code].totalKg -= item.baleWeightKg
     })
     applyPurificationReceipts(stockMap, purificationReceipts)
+    applyCuttingStock(stockMap, cuttingRecords)
     applyFinishingStock(stockMap, purificationRuns, cardingShifts)
     invoiceStockIssues.forEach((issue) => {
       if (issue.stockForm === 'Carded') {
@@ -11079,7 +11112,7 @@ function App() {
       .map((item) => ({ ...item, totalKg: Number(item.totalKg.toFixed(1)) }))
       .filter((item) => item.totalKg > 0)
       .sort((a, b) => b.totalKg - a.totalKg)
-  }, [dryingRecords, brushingStockMovements, brushingDailyRecords, balingRecords, invoiceStockIssues, purificationRuns, purificationReceipts, cardingShifts])
+  }, [dryingRecords, brushingStockMovements, brushingDailyRecords, balingRecords, invoiceStockIssues, purificationRuns, purificationReceipts, cuttingRecords, cardingShifts])
   const invoiceStockCatalog = useMemo(
     () =>
       computeAbsoluteStockCatalog({
@@ -11092,6 +11125,7 @@ function App() {
         invoiceStockIssues,
         purificationRuns,
         purificationReceipts,
+        cuttingRecords,
         cardingShifts,
       }),
     [
@@ -11103,6 +11137,7 @@ function App() {
       invoiceStockIssues,
       purificationRuns,
       purificationReceipts,
+      cuttingRecords,
       cardingShifts,
     ],
   )
@@ -12392,6 +12427,55 @@ function App() {
     return { ok: true, message: `Removed ${existing.quantityKg} kg from ${existing.outputStockCode}.` }
   }
 
+  function handleSaveCuttingRecord(input) {
+    if (!canMutateAppData(currentUser) || !currentUserDataEntryPermissions.has('carding-entry')) {
+      return { ok: false, message: 'You do not have permission to record cutting.' }
+    }
+    const normalized = normalizeCuttingRecord(input)
+    if (normalized.error) {
+      return { ok: false, message: normalized.error }
+    }
+    const shortfall = describeStockShortfall(balancesByStockCode(availableLooseStockOptions), [
+      { code: normalized.value.sourceStockCode, delta: -normalized.value.quantityKg },
+    ])
+    if (shortfall) {
+      return { ok: false, message: shortfall }
+    }
+    const record = {
+      id: `CUT-${Date.now()}`,
+      date: toKenyaDateString(new Date()),
+      ...normalized.value,
+    }
+    setCuttingRecords((prev) => [record, ...prev])
+    return {
+      ok: true,
+      message: `Cut ${record.quantityKg} kg of ${record.sourceStockCode} into ${record.outputStockCode}.`,
+    }
+  }
+
+  function handleDeleteCuttingRecord(recordId) {
+    if (!canMutateAppData(currentUser) || !currentUserDataEntryPermissions.has('carding-entry')) {
+      return { ok: false, message: 'You do not have permission to remove a cutting record.' }
+    }
+    const existing = cuttingRecords.find((record) => record.id === recordId)
+    if (!existing) {
+      return { ok: false, message: 'Cutting record could not be found.' }
+    }
+    const shortfall = describeStockShortfall(
+      balancesByStockCode(availableLooseStockOptions),
+      cuttingStockDeltas(existing, -1),
+    )
+    if (shortfall) {
+      return {
+        ok: false,
+        message: 'This cut cannot be removed because that fibre has already gone into carding.',
+      }
+    }
+    setCuttingRecords((prev) => prev.filter((record) => record.id !== recordId))
+    markEntitiesDeleted('cuttingRecords', recordId)
+    return { ok: true, message: `Removed ${existing.quantityKg} kg from ${existing.outputStockCode}.` }
+  }
+
   function handleSaveCardingShift(input) {
     if (!canMutateAppData(currentUser) || !currentUserDataEntryPermissions.has('carding-entry')) {
       return { ok: false, message: 'You do not have permission to record carding shifts.', shiftId: '' }
@@ -12796,6 +12880,7 @@ function App() {
       invoiceStockIssues,
       purificationRuns,
       purificationReceipts,
+      cuttingRecords,
       cardingShifts,
     })
     const stockValidationErrors = validateInvoiceStockLines(document.items, stockCatalog)
@@ -13586,7 +13671,10 @@ function App() {
                 employees={employees}
                 clockedInIds={clockedInIds}
                 cardingShifts={cardingShifts}
+                cuttingRecords={cuttingRecords}
                 looseStockOptions={availableLooseStockOptions}
+                onSaveCuttingRecord={handleSaveCuttingRecord}
+                onDeleteCuttingRecord={handleDeleteCuttingRecord}
                 onSaveCardingShift={handleSaveCardingShift}
                 onDeleteCardingShift={handleDeleteCardingShift}
                 onSaveCardingLine={handleSaveCardingLine}
@@ -13708,6 +13796,7 @@ function App() {
                 brushingDailyRecords={brushingDailyRecords}
                 purificationRuns={purificationRuns}
                 purificationReceipts={purificationReceipts}
+                cuttingRecords={cuttingRecords}
                 cardingShifts={cardingShifts}
                 balingRecords={balingRecords}
                 silageRecords={silageRecords}

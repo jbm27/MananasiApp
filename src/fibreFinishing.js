@@ -213,13 +213,55 @@ export function cardedGrade(fibreLength) {
   return length == null ? '' : `CAR${length}`
 }
 
+export function cutGrade(fibreLength) {
+  const length = parseFibreLength(fibreLength)
+  return length == null ? '' : `CUT${length}`
+}
+
+export function isCutLooseStockCode(stockCode) {
+  return /-CUT\d+$/.test(String(stockCode ?? '').trim())
+}
+
+export function lengthFromCutStockCode(stockCode) {
+  const match = String(stockCode ?? '')
+    .trim()
+    .toUpperCase()
+    .match(/-CUT(\d+)$/)
+  return match ? parseFibreLength(match[1]) : null
+}
+
+export function cutStockCode(batchNumber, fibreLength) {
+  const grade = cutGrade(fibreLength)
+  if (!batchNumber || !grade) {
+    return ''
+  }
+  return `${normalizeBatchNumber(batchNumber)}-${grade}`
+}
+
+export function cutGradeFromStockCode(stockCode) {
+  const match = String(stockCode ?? '')
+    .toUpperCase()
+    .match(/-(CUT\d+)$/)
+  return match ? match[1] : ''
+}
+
 export function cardedOutputStockCode(sourceStockCode, fibreLength) {
   const code = canonicalizeFibreStockCode(sourceStockCode)
   const grade = cardedGrade(fibreLength)
-  if (!isPurLooseStockCode(code) || !grade) {
+  const length = parseFibreLength(fibreLength)
+  if (!grade || length == null) {
     return ''
   }
-  return code.replace(/-PUR$/, `-${grade}`)
+  if (isCutLooseStockCode(code)) {
+    if (lengthFromCutStockCode(code) !== length) {
+      return ''
+    }
+    return code.replace(/-CUT\d+$/, `-${grade}`)
+  }
+  if (isPurLooseStockCode(code)) {
+    return code.replace(/-PUR$/, `-${grade}`)
+  }
+  return ''
 }
 
 export function cardedStockRoot(batchNumber, fibreLength) {
@@ -455,18 +497,71 @@ export function normalizeCardingShiftIdentity(input) {
   }
 }
 
+export function normalizeCuttingRecord(input) {
+  const quantityKg = readOptionalKg(input?.quantityKg)
+  const sourceStockCode = String(input?.sourceStockCode ?? '').trim()
+  const fibreLength = parseFibreLength(input?.fibreLength)
+  if (!Number.isFinite(quantityKg) || quantityKg <= 0) {
+    return { error: 'Enter the kilograms of purified fibre to cut.' }
+  }
+  if (!isPurLooseStockCode(sourceStockCode)) {
+    return { error: 'Select the purified (PUR) stock to cut.' }
+  }
+  if (fibreLength == null) {
+    return { error: 'Enter the fibre length as a whole number, for example 40. It becomes the XX in CUTXX.' }
+  }
+  const batchNumber = batchFromTraceableStockCode(sourceStockCode)
+  return {
+    error: '',
+    value: {
+      sourceStockCode: canonicalizeFibreStockCode(sourceStockCode),
+      batchNumber,
+      fibreLength,
+      quantityKg: roundKg(quantityKg),
+      outputStockCode: cutStockCode(batchNumber, fibreLength),
+    },
+  }
+}
+
+export function cuttingStockDeltas(record, direction) {
+  if (!record) {
+    return []
+  }
+  const sign = direction
+  const quantityKg = Number(record.quantityKg) || 0
+  if (!(quantityKg > 0)) {
+    return []
+  }
+  const outputCode =
+    canonicalizeFibreStockCode(record.outputStockCode) ||
+    cutStockCode(record.batchNumber, record.fibreLength)
+  const deltas = []
+  if (record.sourceStockCode) {
+    deltas.push({
+      code: canonicalizeFibreStockCode(record.sourceStockCode),
+      delta: -sign * quantityKg,
+    })
+  }
+  if (outputCode) {
+    deltas.push({ code: outputCode, delta: sign * quantityKg })
+  }
+  return deltas
+}
+
 export function normalizeCardingLine(input, fibreLength) {
   const inputKg = readOptionalKg(input?.inputKg)
   const sourceStockCode = String(input?.sourceStockCode ?? '').trim()
   if (!Number.isFinite(inputKg) || inputKg <= 0) {
-    return { error: 'Enter the purified fibre mass that entered the carding line.' }
-  }
-  if (!isPurLooseStockCode(sourceStockCode)) {
-    return { error: 'Select the purified (PUR) stock code the fibre was taken from.' }
+    return { error: 'Enter the cut fibre mass that entered the carding line.' }
   }
   const length = parseFibreLength(fibreLength)
   if (length == null) {
     return { error: 'Set the fibre length on the shift before recording output.' }
+  }
+  if (!isCutLooseStockCode(sourceStockCode) || lengthFromCutStockCode(sourceStockCode) !== length) {
+    return {
+      error: `Select ${cutGrade(length)} stock. Carding uses cut fibre of the same length, so ${cutGrade(length)} becomes ${cardedGrade(length)}.`,
+    }
   }
   const batchNumber = batchFromTraceableStockCode(sourceStockCode)
   const parsedBales = normalizeCardingBaleWeights(input?.baleWeights, batchNumber, length)
@@ -660,6 +755,94 @@ export function appendPurificationReceiptMovements(movements, receipts = []) {
     })
   }
   return movements
+}
+
+export function applyCuttingStock(stockMap, cuttingRecords = [], options = {}) {
+  const countMovements = Boolean(options.countMovements)
+  const touch = (code, batchNumber, deltaKg) => {
+    if (!code || !deltaKg) {
+      return
+    }
+    if (!stockMap[code]) {
+      stockMap[code] = {
+        stockCode: code,
+        batchNumber: normalizeBatchNumber(batchNumber),
+        totalKg: 0,
+        movements: 0,
+      }
+    }
+    stockMap[code].totalKg += deltaKg
+    if (countMovements) {
+      stockMap[code].movements = Number(stockMap[code].movements ?? 0) + 1
+    }
+  }
+  for (const record of cuttingRecords ?? []) {
+    const kg = Number(record.quantityKg) || 0
+    if (kg <= 0) {
+      continue
+    }
+    if (record.sourceStockCode) {
+      touch(canonicalizeFibreStockCode(record.sourceStockCode), record.batchNumber, -kg)
+    }
+    const outputCode =
+      canonicalizeFibreStockCode(record.outputStockCode) ||
+      cutStockCode(record.batchNumber, record.fibreLength)
+    touch(outputCode, record.batchNumber, kg)
+  }
+}
+
+export function appendCuttingMovements(movements, cuttingRecords = []) {
+  for (const record of cuttingRecords ?? []) {
+    const kg = Number(record.quantityKg) || 0
+    if (kg <= 0) {
+      continue
+    }
+    const outputCode =
+      canonicalizeFibreStockCode(record.outputStockCode) ||
+      cutStockCode(record.batchNumber, record.fibreLength)
+    if (record.sourceStockCode) {
+      movements.push({
+        id: `CUT-OUT-${record.id}`,
+        date: record.date,
+        stockCode: canonicalizeFibreStockCode(record.sourceStockCode),
+        stockForm: 'Loose',
+        direction: 'out',
+        quantityKg: kg,
+        source: 'Cutting',
+        detail: `Cut to ${cutGrade(record.fibreLength) || outputCode.split('-').slice(-1)[0]}`,
+        reference: '',
+      })
+    }
+    if (outputCode) {
+      movements.push({
+        id: `CUT-IN-${record.id}`,
+        date: record.date,
+        stockCode: outputCode,
+        stockForm: 'Loose',
+        direction: 'in',
+        quantityKg: kg,
+        source: 'Cutting',
+        detail: `Cut fibre ${cutGrade(record.fibreLength) || outputCode.split('-').slice(-1)[0]}`,
+        reference: '',
+      })
+    }
+  }
+  return movements
+}
+
+export function summarizeCutDashboard(rows) {
+  const totals = new Map()
+  for (const row of rows ?? []) {
+    const grade = cutGradeFromStockCode(row.stockCode)
+    if (!grade || row?.stockForm === 'Carded') {
+      continue
+    }
+    totals.set(grade, (totals.get(grade) ?? 0) + (Number(row.totalKg) || 0))
+  }
+  return [...totals.entries()]
+    .map(([grade, kg]) => ({ key: grade, label: grade, totalKg: Number(kg.toFixed(1)) }))
+    .filter((item) => item.totalKg > 0)
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
 }
 
 export function applyFinishingStock(stockMap, purificationRuns = [], cardingShifts = [], options = {}) {
