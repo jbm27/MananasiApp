@@ -21,6 +21,7 @@ export const MERGE_BY_ID_KEYS = [
   'purificationReceipts',
   'cuttingRecords',
   'cardingShifts',
+  'stockCreations',
   'balingRecords',
   'silageRecords',
   'invoiceStockIssues',

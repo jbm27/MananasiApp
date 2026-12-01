@@ -153,6 +153,12 @@ import {
 } from './fibreFinishing.js'
 import { mergeOpeningStockRecords } from './openingStockSeed.js'
 import {
+  BALED_STOCK_GRADES,
+  LOOSE_STOCK_GRADES,
+  applyStockCreations,
+  normalizeStockCreation,
+} from './stockCreation.js'
+import {
   SILAGE_DRY_MATTER_OPTIONS,
   buildSilageBagCode,
   getSilageBagSerialFromCode,
@@ -289,6 +295,7 @@ const DATA_ENTRY_PERMISSION_IDS = [
   'carding-entry',
   'baling-entry',
   'silage-entry',
+  'stock-create',
   'stock-delete',
   'invoice-edit-finalized',
   'employee-role-seasonal',
@@ -314,6 +321,7 @@ const DATA_ENTRY_PERMISSION_LABELS = {
   'carding-entry': 'Cutting and carding entry',
   'baling-entry': 'Baling creation',
   'silage-entry': 'Silage bag creation',
+  'stock-create': 'Create stock',
   'stock-delete': 'Delete stock records',
   'invoice-edit-finalized': 'Edit finalized invoices',
   'employee-role-seasonal': 'Edit roles for seasonal and supplementary employees',
@@ -327,7 +335,7 @@ const DATA_ENTRY_PERMISSION_LABELS = {
 }
 
 /** Policy defaults from organisation roles; James (0014) receives these separately. */
-const RESTRICTED_DATA_ENTRY_PERMISSIONS = ['stock-delete', 'invoice-edit-finalized']
+const RESTRICTED_DATA_ENTRY_PERMISSIONS = ['stock-create', 'stock-delete', 'invoice-edit-finalized']
 const DEFAULT_EXCLUSIVE_DATA_ENTRY_PERMISSIONS_BY_EMPLOYEE_ID = {
   '0014': ['stock-delete', 'invoice-edit-finalized'],
   '0001': ['employee-edit'],
@@ -542,7 +550,7 @@ function getEffectivePagePermissions(employeeId, overrides, employees) {
 
 function getDefaultDataEntryPermissionsForRole(role) {
   if (role === 'admin') {
-    return [...DATA_ENTRY_PERMISSION_IDS]
+    return DATA_ENTRY_PERMISSION_IDS.filter((permissionId) => permissionId !== 'stock-create')
   }
   if (role === 'director') {
     return []
@@ -617,8 +625,11 @@ function getEffectiveDataEntryPermissions(employeeId, overrides, employees) {
   if (!employee) {
     return new Set()
   }
+  const override = overrides?.[employeeId]
+  const grantedStockCreate =
+    Array.isArray(override) && override.includes('stock-create')
   if (employee.role === 'director') {
-    return new Set()
+    return grantedStockCreate ? new Set(['stock-create']) : new Set()
   }
   const permissions =
     employee.role === 'admin'
@@ -628,6 +639,9 @@ function getEffectiveDataEntryPermissions(employeeId, overrides, employees) {
           ),
         )
       : new Set(getBaseDataEntryPermissionsForEditor(employeeId, overrides, employees))
+  if (employee.role === 'admin' && grantedStockCreate) {
+    permissions.add('stock-create')
+  }
   for (const permissionId of DEFAULT_EXCLUSIVE_DATA_ENTRY_PERMISSIONS_BY_EMPLOYEE_ID[employeeId] ??
     []) {
     if (DATA_ENTRY_PERMISSION_IDS.includes(permissionId)) {
@@ -635,6 +649,13 @@ function getEffectiveDataEntryPermissions(employeeId, overrides, employees) {
     }
   }
   return permissions
+}
+
+function canCreateStock(currentUser, overrides, employees) {
+  if (!currentUser || !canMutateAppData(currentUser)) {
+    return false
+  }
+  return getEffectiveDataEntryPermissions(currentUser.id, overrides, employees).has('stock-create')
 }
 
 function canDeleteStock(currentUser, overrides, employees) {
@@ -7887,9 +7908,10 @@ function BalingPage({
   ).filter((item) => isTraditionalBaleSource(item.stockCode))
   const filteredRecords =
     selectedBatchFilter === 'all'
-      ? balingRecords.filter((record) => record.date >= dateFrom && record.date <= dateTo)
+      ? balingRecords.filter((record) => !record.stockCreationId && record.date >= dateFrom && record.date <= dateTo)
       : balingRecords.filter(
-          (record) => normalizeBatchNumber(record.batchNumber) === selectedBatchFilter,
+          (record) =>
+            !record.stockCreationId && normalizeBatchNumber(record.batchNumber) === selectedBatchFilter,
         )
   const sortedRecords = [...filteredRecords].sort((a, b) =>
     a.date === b.date ? b.baleCode.localeCompare(a.baleCode) : b.date.localeCompare(a.date),
@@ -8603,8 +8625,11 @@ function SilageProductionPage({
 
   const filteredSilageRecords =
     selectedBatchFilter === 'all'
-      ? silageRecords.filter((record) => record.date >= dateFrom && record.date <= dateTo)
-      : silageRecords.filter((record) => normalizeBatchNumber(record.batchNumber) === selectedBatchFilter)
+      ? silageRecords.filter((record) => !record.stockCreationId && record.date >= dateFrom && record.date <= dateTo)
+      : silageRecords.filter(
+          (record) =>
+            !record.stockCreationId && normalizeBatchNumber(record.batchNumber) === selectedBatchFilter,
+        )
   const sortedRecords = [...filteredSilageRecords].sort((a, b) =>
     a.date === b.date ? b.bagCode.localeCompare(a.bagCode) : b.date.localeCompare(a.date),
   )
@@ -8956,12 +8981,15 @@ function StockPage({
   purificationReceipts,
   cuttingRecords = [],
   cardingShifts = [],
+  stockCreations = [],
   balingRecords,
   silageRecords,
   invoiceStockIssues,
   invoiceDocuments,
   onDeleteBaledStock,
   onDeleteSilageStock,
+  onCreateStock,
+  onDeleteStockCreation,
   dateFrom,
   dateTo,
   onDateFromChange,
@@ -8975,7 +9003,24 @@ function StockPage({
   const [silageLabelDialog, setSilageLabelDialog] = useState(null)
   const [stockDeleteDialog, setStockDeleteDialog] = useState(null)
   const [showStockMovements, setShowStockMovements] = useState(false)
+  const [showCreateStock, setShowCreateStock] = useState(false)
+  const [createStockForm, setCreateStockForm] = useState({
+    date: dateTo,
+    stockForm: 'Loose',
+    batchNumber: '',
+    grade: 'UBR',
+    fibreLength: '',
+    quantityKg: '',
+    baleWeightKg: '',
+    baleCount: '',
+    massKg: '',
+    dryMatterPercent: '35',
+    baleWeights: '',
+    note: '',
+  })
+  const [createStockStatus, setCreateStockStatus] = useState('')
   const canDeleteStockRecords = canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)
+  const canCreateStockRecords = canCreateStock(currentUser, dataEntryPermissionOverrides, employees)
   const showAbsoluteStock = selectedBatchFilter === 'absolute'
   const filteredDryingRecords =
     showAbsoluteStock
@@ -9015,6 +9060,14 @@ function StockPage({
     : selectedBatchFilter === 'all'
       ? cuttingRecordList.filter((item) => item.date >= dateFrom && item.date <= dateTo)
       : cuttingRecordList.filter(
+          (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
+        )
+  const stockCreationList = stockCreations ?? []
+  const filteredStockCreations = showAbsoluteStock
+    ? stockCreationList
+    : selectedBatchFilter === 'all'
+      ? stockCreationList.filter((item) => item.date >= dateFrom && item.date <= dateTo)
+      : stockCreationList.filter(
           (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
         )
   const receiptRecords = purificationReceipts ?? []
@@ -9078,8 +9131,10 @@ function StockPage({
         movements: 0,
       }
     }
-    stockMap[sourceCode].totalKg -= item.baleWeightKg
-    stockMap[sourceCode].movements += 1
+    if (!item.stockCreationId) {
+      stockMap[sourceCode].totalKg -= item.baleWeightKg
+      stockMap[sourceCode].movements += 1
+    }
   })
   applyPurificationReceipts(stockMap, filteredReceipts, { countMovements: true })
   applyCuttingStock(stockMap, filteredCuttingRecords, { countMovements: true })
@@ -9089,6 +9144,7 @@ function StockPage({
     filteredFinishing.cardingShifts,
     { countMovements: true },
   )
+  applyStockCreations(stockMap, filteredStockCreations, { countMovements: true })
   invoiceStockIssues.forEach((issue) => {
     if (issue.stockForm === 'Carded') {
       return
@@ -9160,6 +9216,7 @@ function StockPage({
   const cardedStockRows = collectCardedStockRows(
     filteredFinishing.cardingShifts,
     invoiceStockIssues,
+    filteredStockCreations,
   )
   const stockFormOrder = { Loose: 0, Baled: 1, Carded: 2, Silage: 3 }
   const stockRows = [...looseStockRows, ...baledStockRows, ...cardedStockRows, ...silageStockRows].sort((a, b) => {
@@ -9187,6 +9244,7 @@ function StockPage({
       purificationReceipts,
       cuttingRecords,
       cardingShifts,
+      stockCreations,
     })
     return allMovements.filter((movement) => {
       if (showAbsoluteStock) {
@@ -9212,6 +9270,7 @@ function StockPage({
     purificationReceipts,
     cuttingRecords,
     cardingShifts,
+    stockCreations,
     showAbsoluteStock,
     selectedBatchFilter,
     dateFrom,
@@ -9391,6 +9450,61 @@ function StockPage({
     setStockDeleteDialog(null)
   }
 
+  function updateCreateStockForm(field, value) {
+    setCreateStockForm((prev) => {
+      const next = { ...prev, [field]: value }
+      if (field === 'stockForm' && value === 'Baled' && !BALED_STOCK_GRADES.includes(next.grade)) {
+        next.grade = 'UBR'
+      }
+      if (field === 'stockForm' && value === 'Loose' && !LOOSE_STOCK_GRADES.includes(next.grade)) {
+        next.grade = 'UBR'
+      }
+      return next
+    })
+  }
+
+  function handleSubmitCreateStock(event) {
+    event.preventDefault()
+    const result = onCreateStock?.({
+      ...createStockForm,
+      baleWeights: String(createStockForm.baleWeights)
+        .split(/[\s,]+/)
+        .filter(Boolean),
+    })
+    setCreateStockStatus(result?.message ?? '')
+    if (!result?.ok) {
+      return
+    }
+    setCreateStockForm((prev) => ({
+      ...prev,
+      quantityKg: '',
+      baleCount: '',
+      baleWeights: '',
+      note: '',
+    }))
+  }
+
+  function handleRemoveCreatedStock(creation) {
+    const confirmed = window.confirm(
+      `Remove ${creation.quantityKg} kg of created stock ${creation.stockCode}?`,
+    )
+    if (!confirmed) {
+      return
+    }
+    const result = onDeleteStockCreation?.(creation.id)
+    setCreateStockStatus(result?.message ?? '')
+  }
+
+  const createStockPreview = normalizeStockCreation({
+    ...createStockForm,
+    baleWeights: String(createStockForm.baleWeights)
+      .split(/[\s,]+/)
+      .filter(Boolean),
+  })
+  const visibleCreations = [...filteredStockCreations].sort((a, b) =>
+    a.date === b.date ? b.id.localeCompare(a.id) : b.date.localeCompare(a.date),
+  )
+
   return (
     <section className="panel">
       <h2>Stock</h2>
@@ -9467,6 +9581,222 @@ function StockPage({
           />
         </label>
       </div>
+
+      {canCreateStockRecords ? (
+        <CollapsibleSection
+          title="Create stock"
+          isOpen={showCreateStock}
+          onToggle={() => setShowCreateStock((open) => !open)}
+        >
+          <p className="inline-hint">
+            Adds stock directly. It is not a production record. Use it for an opening balance or a
+            correction.
+          </p>
+          <form className="form-grid" onSubmit={handleSubmitCreateStock}>
+            <label>
+              Date
+              <input
+                type="date"
+                value={createStockForm.date}
+                onChange={(event) => updateCreateStockForm('date', event.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Stock form
+              <select
+                value={createStockForm.stockForm}
+                onChange={(event) => updateCreateStockForm('stockForm', event.target.value)}
+              >
+                <option value="Loose">Loose fibre</option>
+                <option value="Baled">Baled fibre</option>
+                <option value="Carded">Carded bales</option>
+                <option value="Silage">Silage bags</option>
+              </select>
+            </label>
+            <label>
+              Batch
+              <input
+                value={createStockForm.batchNumber}
+                onChange={(event) => updateCreateStockForm('batchNumber', event.target.value)}
+                placeholder="2026-024"
+                list="create-stock-batches"
+                required
+              />
+              <datalist id="create-stock-batches">
+                {availableBatches.map((batch) => (
+                  <option key={batch} value={batch} />
+                ))}
+              </datalist>
+            </label>
+            {createStockForm.stockForm === 'Loose' || createStockForm.stockForm === 'Baled' ? (
+              <label>
+                Grade
+                <select
+                  value={createStockForm.grade}
+                  onChange={(event) => updateCreateStockForm('grade', event.target.value)}
+                >
+                  {(createStockForm.stockForm === 'Baled' ? BALED_STOCK_GRADES : LOOSE_STOCK_GRADES).map(
+                    (grade) => (
+                      <option key={grade} value={grade}>
+                        {grade === 'CUT' ? 'Cut fibre (CUT)' : grade}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+            ) : null}
+            {createStockForm.stockForm === 'Carded' ||
+            (createStockForm.stockForm === 'Loose' && createStockForm.grade === 'CUT') ? (
+              <label>
+                Fibre length (mm)
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={createStockForm.fibreLength}
+                  onChange={(event) => updateCreateStockForm('fibreLength', event.target.value)}
+                />
+              </label>
+            ) : null}
+            {createStockForm.stockForm === 'Loose' ? (
+              <label>
+                Kilograms
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={createStockForm.quantityKg}
+                  onChange={(event) => updateCreateStockForm('quantityKg', event.target.value)}
+                />
+              </label>
+            ) : null}
+            {createStockForm.stockForm === 'Baled' ? (
+              <>
+                <label>
+                  Weight of each bale (kg)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={createStockForm.baleWeightKg}
+                    onChange={(event) => updateCreateStockForm('baleWeightKg', event.target.value)}
+                  />
+                </label>
+                <label>
+                  Number of bales
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={createStockForm.baleCount}
+                    onChange={(event) => updateCreateStockForm('baleCount', event.target.value)}
+                  />
+                </label>
+              </>
+            ) : null}
+            {createStockForm.stockForm === 'Carded' ? (
+              <label className="full-width">
+                Bale weights (kg)
+                <textarea
+                  rows="3"
+                  value={createStockForm.baleWeights}
+                  placeholder="86, 84, 90"
+                  onChange={(event) => updateCreateStockForm('baleWeights', event.target.value)}
+                />
+              </label>
+            ) : null}
+            {createStockForm.stockForm === 'Silage' ? (
+              <>
+                <label>
+                  Dry matter
+                  <select
+                    value={createStockForm.dryMatterPercent}
+                    onChange={(event) => updateCreateStockForm('dryMatterPercent', event.target.value)}
+                  >
+                    <option value="35">35%</option>
+                    <option value="25">25%</option>
+                  </select>
+                </label>
+                <label>
+                  Weight of each bag (kg)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={createStockForm.massKg}
+                    onChange={(event) => updateCreateStockForm('massKg', event.target.value)}
+                  />
+                </label>
+                <label>
+                  Number of bags
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={createStockForm.baleCount}
+                    onChange={(event) => updateCreateStockForm('baleCount', event.target.value)}
+                  />
+                </label>
+              </>
+            ) : null}
+            <label className="full-width">
+              Note
+              <input
+                value={createStockForm.note}
+                onChange={(event) => updateCreateStockForm('note', event.target.value)}
+                placeholder="Optional"
+              />
+            </label>
+            <p className="inline-hint">
+              {createStockPreview.error
+                ? createStockPreview.error
+                : `This will add ${createStockPreview.value.quantityKg} kg as ${createStockPreview.value.stockCode}.`}
+            </p>
+            <div className="record-edit-actions">
+              <button type="submit">Create stock</button>
+            </div>
+          </form>
+          {createStockStatus ? <div className="placeholder">{createStockStatus}</div> : null}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Form</th>
+                  <th>Stock code</th>
+                  <th>kg</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleCreations.map((creation) => (
+                  <tr key={creation.id}>
+                    <td>{formatDisplayDate(creation.date)}</td>
+                    <td>{creation.stockForm}</td>
+                    <td>{creation.stockCode}</td>
+                    <td>{creation.quantityKg}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => handleRemoveCreatedStock(creation)}
+                      >
+                        Remove
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {visibleCreations.length === 0 ? (
+                  <tr>
+                    <td colSpan="5">No stock has been created in this view.</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </CollapsibleSection>
+      ) : null}
 
       <div className="kpi-grid">
         <article className="card">
@@ -9573,8 +9903,8 @@ function StockPage({
         onToggle={() => setShowStockMovements((open) => !open)}
       >
         <p className="inline-hint">
-          Additions and removals across drying, brushing, baling, silage, and sales. Sales cite the
-          invoice number that took stock away.
+          Additions and removals across drying, brushing, baling, silage, sales, and stock created
+          on this page. Sales cite the invoice number that took stock away.
         </p>
         <div className="table-wrap">
           <table>
@@ -10699,6 +11029,9 @@ function hydrateAppState(data, setters) {
   if (Array.isArray(hydratedData.cuttingRecords)) {
     setters.setCuttingRecords(hydratedData.cuttingRecords)
   }
+  if (Array.isArray(hydratedData.stockCreations)) {
+    setters.setStockCreations(hydratedData.stockCreations)
+  }
   if (Array.isArray(hydratedData.cardingShifts)) {
     setters.setCardingShifts(hydratedData.cardingShifts)
   }
@@ -10806,6 +11139,7 @@ function App() {
   const [purificationRuns, setPurificationRuns] = useState([])
   const [purificationReceipts, setPurificationReceipts] = useState([])
   const [cuttingRecords, setCuttingRecords] = useState([])
+  const [stockCreations, setStockCreations] = useState([])
   const [cardingShifts, setCardingShifts] = useState([])
   const [balingRecords, setBalingRecords] = useState([])
   const [balingAssignments, setBalingAssignments] = useState([])
@@ -10849,6 +11183,7 @@ function App() {
       setPurificationRuns,
       setPurificationReceipts,
       setCuttingRecords,
+      setStockCreations,
       setCardingShifts,
       setBalingRecords,
       setBalingAssignments,
@@ -10902,6 +11237,7 @@ function App() {
         purificationRuns,
         purificationReceipts,
         cuttingRecords,
+        stockCreations,
         cardingShifts,
         balingRecords,
         balingAssignments,
@@ -10943,6 +11279,7 @@ function App() {
       purificationRuns,
       purificationReceipts,
       cuttingRecords,
+      stockCreations,
       cardingShifts,
       balingRecords,
       balingAssignments,
@@ -11089,11 +11426,14 @@ function App() {
           totalKg: 0,
         }
       }
-      stockMap[code].totalKg -= item.baleWeightKg
+      if (!item.stockCreationId) {
+        stockMap[code].totalKg -= item.baleWeightKg
+      }
     })
     applyPurificationReceipts(stockMap, purificationReceipts)
     applyCuttingStock(stockMap, cuttingRecords)
     applyFinishingStock(stockMap, purificationRuns, cardingShifts)
+    applyStockCreations(stockMap, stockCreations)
     invoiceStockIssues.forEach((issue) => {
       if (issue.stockForm === 'Carded') {
         return
@@ -11112,7 +11452,7 @@ function App() {
       .map((item) => ({ ...item, totalKg: Number(item.totalKg.toFixed(1)) }))
       .filter((item) => item.totalKg > 0)
       .sort((a, b) => b.totalKg - a.totalKg)
-  }, [dryingRecords, brushingStockMovements, brushingDailyRecords, balingRecords, invoiceStockIssues, purificationRuns, purificationReceipts, cuttingRecords, cardingShifts])
+  }, [dryingRecords, brushingStockMovements, brushingDailyRecords, balingRecords, invoiceStockIssues, purificationRuns, purificationReceipts, cuttingRecords, stockCreations, cardingShifts])
   const invoiceStockCatalog = useMemo(
     () =>
       computeAbsoluteStockCatalog({
@@ -11126,6 +11466,7 @@ function App() {
         purificationRuns,
         purificationReceipts,
         cuttingRecords,
+        stockCreations,
         cardingShifts,
       }),
     [
@@ -11138,6 +11479,7 @@ function App() {
       purificationRuns,
       purificationReceipts,
       cuttingRecords,
+      stockCreations,
       cardingShifts,
     ],
   )
@@ -12427,6 +12769,162 @@ function App() {
     return { ok: true, message: `Removed ${existing.quantityKg} kg from ${existing.outputStockCode}.` }
   }
 
+  function handleCreateStock(input) {
+    if (!canCreateStock(currentUser, dataEntryPermissionOverrides, employees)) {
+      return { ok: false, message: 'You do not have permission to create stock.' }
+    }
+    const normalized = normalizeStockCreation(input)
+    if (normalized.error) {
+      return { ok: false, message: normalized.error }
+    }
+    const id = `STK-${Date.now()}`
+    const value = normalized.value
+    const creation = {
+      id,
+      ...value,
+      createdById: currentUser?.id ?? '',
+      createdByName: currentUser?.name ?? '',
+    }
+    if (value.stockForm === 'Baled') {
+      const seriesCode = canonicalizeFibreStockCode(value.stockCode)
+      const existingSerials = balingRecords
+        .filter((record) => canonicalizeFibreStockCode(record.baleSeriesCode) === seriesCode)
+        .map((record) => getBaleSerialFromCode(record.baleCode))
+        .filter((serial) => serial > 0)
+      let nextSerial = existingSerials.length > 0 ? Math.max(...existingSerials) + 1 : 1
+      const records = Array.from({ length: value.baleCount }, (_, index) => {
+        const baleCode = buildBaleCode(value.sourceStockCode, value.baleWeightKg, nextSerial)
+        nextSerial += 1
+        return {
+          id: `${id}-BAL-${index + 1}`,
+          date: value.date,
+          batchNumber: value.batchNumber,
+          machine: '',
+          sourceStockCode: value.sourceStockCode,
+          baleWeightKg: value.baleWeightKg,
+          baleSeriesCode: seriesCode,
+          baleCode,
+          stockCreationId: id,
+          supervisorIds: [],
+          supervisorNames: [],
+          balerIds: [],
+          balerNames: [],
+        }
+      })
+      setBalingRecords((prev) => [...records, ...prev])
+    }
+    if (value.stockForm === 'Silage') {
+      const existingSerials = silageRecords
+        .filter(
+          (record) =>
+            normalizeBatchNumber(record.batchNumber) === value.batchNumber &&
+            Math.round(Number(record.massKg)) === Math.round(value.massKg) &&
+            normalizeSilageDryMatterPercent(record.dryMatterPercent ?? 35) === value.dryMatterPercent,
+        )
+        .map((record) => getSilageRecordSerial(record))
+        .filter((serial) => serial > 0)
+      let nextSerial = existingSerials.length > 0 ? Math.max(...existingSerials) + 1 : 1
+      const records = Array.from({ length: value.baleCount }, (_, index) => {
+        const bagCode = buildSilageBagCode(
+          value.batchNumber,
+          value.massKg,
+          nextSerial,
+          value.dryMatterPercent,
+        )
+        nextSerial += 1
+        return {
+          id: `${id}-SLG-${index + 1}`,
+          date: value.date,
+          batchNumber: value.batchNumber,
+          massKg: value.massKg,
+          dryMatterPercent: value.dryMatterPercent,
+          bagCode,
+          stockCreationId: id,
+          supervisorId: '',
+          supervisorName: '',
+          operatorIds: [],
+          operatorNames: [],
+        }
+      })
+      setSilageRecords((prev) => [...records, ...prev])
+    }
+    if (value.stockForm === 'Carded') {
+      creation.bales = value.bales.map((bale, index) => ({
+        id: `${id}-CBL-${index + 1}`,
+        weightKg: bale.weightKg,
+        baleCode: bale.baleCode,
+      }))
+    }
+    setStockCreations((prev) => [creation, ...prev])
+    return {
+      ok: true,
+      message: `Created ${creation.quantityKg} kg as ${creation.stockCode}.`,
+    }
+  }
+
+  function handleDeleteStockCreation(creationId) {
+    if (!canCreateStock(currentUser, dataEntryPermissionOverrides, employees)) {
+      return { ok: false, message: 'You do not have permission to remove created stock.' }
+    }
+    const existing = stockCreations.find((item) => item.id === creationId)
+    if (!existing) {
+      return { ok: false, message: 'Created stock could not be found.' }
+    }
+    if (existing.stockForm === 'Loose') {
+      const shortfall = describeStockShortfall(balancesByStockCode(availableLooseStockOptions), [
+        { code: existing.stockCode, delta: -Number(existing.quantityKg) },
+      ])
+      if (shortfall) {
+        return { ok: false, message: 'This stock cannot be removed because it has already been used.' }
+      }
+    }
+    if (existing.stockForm === 'Baled') {
+      const created = balingRecords.filter((record) => record.stockCreationId === existing.id)
+      const held = created.filter((record) => isBaleHeldInStock(record))
+      if (created.length !== existing.baleCount || held.length !== existing.baleCount) {
+        return {
+          ok: false,
+          message: 'This stock cannot be removed because some of these bales have already been used.',
+        }
+      }
+      setBalingRecords((prev) => prev.filter((record) => record.stockCreationId !== existing.id))
+      markEntitiesDeleted(
+        'balingRecords',
+        created.map((record) => record.id),
+      )
+    }
+    if (existing.stockForm === 'Silage') {
+      const created = silageRecords.filter((record) => record.stockCreationId === existing.id)
+      if (created.length !== existing.baleCount) {
+        return {
+          ok: false,
+          message: 'This stock cannot be removed because some of these bags have already been used.',
+        }
+      }
+      setSilageRecords((prev) => prev.filter((record) => record.stockCreationId !== existing.id))
+      markEntitiesDeleted(
+        'silageRecords',
+        created.map((record) => record.id),
+      )
+    }
+    if (existing.stockForm === 'Carded') {
+      const saleShortfall = describeCardedSaleShortfall(
+        cardingShifts,
+        invoiceStockIssues,
+        stockCreations.filter((item) => item.id !== existing.id),
+      )
+      if (saleShortfall) {
+        return {
+          ok: false,
+          message: 'This stock cannot be removed because some of these bales have already been sold.',
+        }
+      }
+    }
+    setStockCreations((prev) => prev.filter((item) => item.id !== existing.id))
+    markEntitiesDeleted('stockCreations', existing.id)
+    return { ok: true, message: `Removed ${existing.quantityKg} kg of ${existing.stockCode}.` }
+  }
+
   function handleSaveCuttingRecord(input) {
     if (!canMutateAppData(currentUser) || !currentUserDataEntryPermissions.has('carding-entry')) {
       return { ok: false, message: 'You do not have permission to record cutting.' }
@@ -12555,6 +13053,7 @@ function App() {
     const saleShortfall = describeCardedSaleShortfall(
       cardingShifts.filter((shift) => shift.id !== shiftId),
       invoiceStockIssues,
+      stockCreations,
     )
     if (saleShortfall) {
       return {
@@ -12614,7 +13113,7 @@ function App() {
         : [nextLine, ...(item.lines ?? [])]
       return { ...item, lines }
     })
-    const saleShortfall = describeCardedSaleShortfall(nextShifts, invoiceStockIssues)
+    const saleShortfall = describeCardedSaleShortfall(nextShifts, invoiceStockIssues, stockCreations)
     if (saleShortfall) {
       return { ok: false, message: saleShortfall }
     }
@@ -12674,7 +13173,7 @@ function App() {
         ? { ...item, lines: (item.lines ?? []).filter((line) => line.id !== lineId) }
         : item,
     )
-    const saleShortfall = describeCardedSaleShortfall(nextShifts, invoiceStockIssues)
+    const saleShortfall = describeCardedSaleShortfall(nextShifts, invoiceStockIssues, stockCreations)
     if (saleShortfall) {
       return {
         ok: false,
@@ -12881,6 +13380,7 @@ function App() {
       purificationRuns,
       purificationReceipts,
       cuttingRecords,
+      stockCreations,
       cardingShifts,
     })
     const stockValidationErrors = validateInvoiceStockLines(document.items, stockCatalog)
@@ -13798,12 +14298,15 @@ function App() {
                 purificationReceipts={purificationReceipts}
                 cuttingRecords={cuttingRecords}
                 cardingShifts={cardingShifts}
+                stockCreations={stockCreations}
                 balingRecords={balingRecords}
                 silageRecords={silageRecords}
                 invoiceStockIssues={invoiceStockIssues}
                 invoiceDocuments={invoiceDocuments}
                 onDeleteBaledStock={handleDeleteBaledStock}
                 onDeleteSilageStock={handleDeleteSilageStock}
+                onCreateStock={handleCreateStock}
+                onDeleteStockCreation={handleDeleteStockCreation}
                 dateFrom={stockDateFrom}
                 dateTo={stockDateTo}
                 onDateFromChange={setStockDateFrom}

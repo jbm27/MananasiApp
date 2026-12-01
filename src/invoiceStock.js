@@ -9,6 +9,7 @@ import {
   isBaleHeldInStock,
 } from './fibreFinishing.js'
 import { getSilageBagSeriesCode, getSilageRecordSerial } from './silageCodes.js'
+import { applyStockCreations, appendStockCreationMovements } from './stockCreation.js'
 import { brushingOutputCodes, buildStockCode, canonicalizeFibreStockCode } from './stockCodes.js'
 
 function normalizeBatchNumber(batchNumber) {
@@ -141,6 +142,7 @@ export function computeAbsoluteStockCatalog({
   cardingShifts = [],
   purificationReceipts = [],
   cuttingRecords = [],
+  stockCreations = [],
 }) {
   const stockMap = {}
 
@@ -191,12 +193,15 @@ export function computeAbsoluteStockCatalog({
         totalKg: 0,
       }
     }
-    stockMap[sourceCode].totalKg -= item.baleWeightKg
+    if (!item.stockCreationId) {
+      stockMap[sourceCode].totalKg -= item.baleWeightKg
+    }
   })
 
   applyPurificationReceipts(stockMap, purificationReceipts)
   applyCuttingStock(stockMap, cuttingRecords)
   applyFinishingStock(stockMap, purificationRuns, cardingShifts)
+  applyStockCreations(stockMap, stockCreations)
 
   invoiceStockIssues.forEach((issue) => {
     if (issue.stockForm === 'Carded') {
@@ -267,7 +272,7 @@ export function computeAbsoluteStockCatalog({
     productSuffix: getProductSuffixFromStockCode(item.stockCode, 'Silage'),
   }))
 
-  const cardedStockRows = collectCardedStockRows(cardingShifts, invoiceStockIssues).map((item) => ({
+  const cardedStockRows = collectCardedStockRows(cardingShifts, invoiceStockIssues, stockCreations).map((item) => ({
     ...item,
     productSuffix: getProductSuffixFromStockCode(item.stockCode, 'Carded'),
   }))
@@ -590,6 +595,7 @@ export function buildStockMovements({
   cardingShifts = [],
   purificationReceipts = [],
   cuttingRecords = [],
+  stockCreations = [],
 } = {}) {
   const movements = []
   const groupedMovements = new Map()
@@ -702,8 +708,12 @@ export function buildStockMovements({
   appendPurificationReceiptMovements(movements, purificationReceipts)
   appendCuttingMovements(movements, cuttingRecords)
   appendFinishingMovements(movements, purificationRuns, cardingShifts)
+  appendStockCreationMovements(movements, stockCreations)
 
   const balingSeriesByGroup = balingRecords.reduce((map, item) => {
+    if (item.stockCreationId) {
+      return map
+    }
     const sourceStockCode = canonicalizeFibreStockCode(item.sourceStockCode)
     const baleSeriesCode = canonicalizeFibreStockCode(item.baleSeriesCode)
     const key = `${item.date}|${sourceStockCode}|${baleSeriesCode}`
@@ -746,6 +756,9 @@ export function buildStockMovements({
   })
 
   const silageSeriesByGroup = silageRecords.reduce((map, item) => {
+    if (item.stockCreationId) {
+      return map
+    }
     const seriesCode = getSilageBagSeriesCode(item)
     const key = `${item.date}|${seriesCode}`
     if (!map[key]) {

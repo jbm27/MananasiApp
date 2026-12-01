@@ -327,32 +327,46 @@ export function normalizeCardingBaleWeights(weights, batchNumber, fibreLength) {
   }
 }
 
-export function collectCardedStockRows(shifts = [], invoiceStockIssues = []) {
+function addCardedBales(map, stockCode, batchNumber, bales) {
+  if (!stockCode || !Array.isArray(bales) || bales.length === 0) {
+    return
+  }
+  if (!map.has(stockCode)) {
+    map.set(stockCode, {
+      stockCode,
+      batchNumber: normalizeBatchNumber(batchNumber),
+      totalKg: 0,
+      stockForm: 'Carded',
+      quantityLabel: 0,
+    })
+  }
+  const row = map.get(stockCode)
+  for (const bale of bales) {
+    row.totalKg += Number(bale.weightKg) || 0
+    row.quantityLabel += 1
+  }
+}
+
+export function collectCardedStockRows(shifts = [], invoiceStockIssues = [], stockCreations = []) {
   const map = new Map()
   for (const shift of shifts ?? []) {
     for (const line of shift.lines ?? []) {
       if (!lineHasCardedBales(line)) {
         continue
       }
-      const stockCode = cardedStockRoot(line.batchNumber, shift.fibreLength)
-      if (!stockCode) {
-        continue
-      }
-      if (!map.has(stockCode)) {
-        map.set(stockCode, {
-          stockCode,
-          batchNumber: normalizeBatchNumber(line.batchNumber),
-          totalKg: 0,
-          stockForm: 'Carded',
-          quantityLabel: 0,
-        })
-      }
-      const row = map.get(stockCode)
-      for (const bale of line.bales) {
-        row.totalKg += Number(bale.weightKg) || 0
-        row.quantityLabel += 1
-      }
+      addCardedBales(
+        map,
+        cardedStockRoot(line.batchNumber, shift.fibreLength),
+        line.batchNumber,
+        line.bales,
+      )
     }
+  }
+  for (const creation of stockCreations ?? []) {
+    if (creation?.stockForm !== 'Carded') {
+      continue
+    }
+    addCardedBales(map, creation.stockCode, creation.batchNumber, creation.bales)
   }
   for (const issue of invoiceStockIssues ?? []) {
     if (issue?.stockForm !== 'Carded') {
@@ -369,9 +383,9 @@ export function collectCardedStockRows(shifts = [], invoiceStockIssues = []) {
     .filter((row) => row.totalKg > 0)
 }
 
-export function describeCardedSaleShortfall(shifts = [], invoiceStockIssues = []) {
+export function describeCardedSaleShortfall(shifts = [], invoiceStockIssues = [], stockCreations = []) {
   const produced = Object.fromEntries(
-    collectCardedStockRows(shifts, []).map((row) => [row.stockCode, row.totalKg]),
+    collectCardedStockRows(shifts, [], stockCreations).map((row) => [row.stockCode, row.totalKg]),
   )
   const sold = {}
   for (const issue of invoiceStockIssues ?? []) {
