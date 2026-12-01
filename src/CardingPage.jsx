@@ -408,73 +408,6 @@ export default function CardingPage({
         Efficiency is carded kg / purified kg.
       </p>
 
-      {canClockStaff ? (
-        <CollapsibleSection
-          title="Clock the carding team"
-          isOpen={showTeamClock}
-          onToggle={() => setShowTeamClock((prev) => !prev)}
-        >
-          <p className="inline-hint">
-            Clock carding supervisors and attendants in or out here. Attendants can be selected on
-            a shift once they are clocked in.
-          </p>
-          {clockStatus ? <p className="inline-hint">{clockStatus}</p> : null}
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {teamToClock.map((employee) => {
-                  const clockedIn = clockedInIds.includes(employee.id)
-                  return (
-                    <tr key={employee.id}>
-                      <td>{employee.name}</td>
-                      <td>
-                        {employee.role === 'carding-supervisor'
-                          ? 'Carding Supervisor'
-                          : 'Carding Attendant'}
-                      </td>
-                      <td>
-                        <span className={clockedIn ? 'badge badge-on' : 'badge badge-off'}>
-                          {clockedIn ? 'Clocked In' : 'Not Clocked In'}
-                        </span>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          disabled={clockingEmployeeId === employee.id}
-                          onClick={() =>
-                            handleClockTeamMember(employee.id, clockedIn ? 'clock_out' : 'clock_in')
-                          }
-                        >
-                          {clockingEmployeeId === employee.id
-                            ? 'Saving…'
-                            : clockedIn
-                              ? 'Clock out'
-                              : 'Clock in'}
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
-                {teamToClock.length === 0 ? (
-                  <tr>
-                    <td colSpan="4">No carding supervisors or attendants are on file.</td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        </CollapsibleSection>
-      ) : null}
-
       <div className="form-grid">
         <label>
           Batch Filter
@@ -874,6 +807,73 @@ export default function CardingPage({
             Print labels
           </button>
         </div>
+      ) : null}
+
+      {canClockStaff ? (
+        <CollapsibleSection
+          title="Clock the carding team"
+          isOpen={showTeamClock}
+          onToggle={() => setShowTeamClock((prev) => !prev)}
+        >
+          <p className="inline-hint">
+            Clock carding supervisors and attendants in or out here. Attendants can be selected on
+            a shift once they are clocked in.
+          </p>
+          {clockStatus ? <p className="inline-hint">{clockStatus}</p> : null}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {teamToClock.map((employee) => {
+                  const clockedIn = clockedInIds.includes(employee.id)
+                  return (
+                    <tr key={employee.id}>
+                      <td>{employee.name}</td>
+                      <td>
+                        {employee.role === 'carding-supervisor'
+                          ? 'Carding Supervisor'
+                          : 'Carding Attendant'}
+                      </td>
+                      <td>
+                        <span className={clockedIn ? 'badge badge-on' : 'badge badge-off'}>
+                          {clockedIn ? 'Clocked In' : 'Not Clocked In'}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={clockingEmployeeId === employee.id}
+                          onClick={() =>
+                            handleClockTeamMember(employee.id, clockedIn ? 'clock_out' : 'clock_in')
+                          }
+                        >
+                          {clockingEmployeeId === employee.id
+                            ? 'Saving…'
+                            : clockedIn
+                              ? 'Clock out'
+                              : 'Clock in'}
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+                {teamToClock.length === 0 ? (
+                  <tr>
+                    <td colSpan="4">No carding supervisors or attendants are on file.</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </CollapsibleSection>
       ) : null}
     </section>
   )
