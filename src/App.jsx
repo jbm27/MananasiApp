@@ -4135,6 +4135,8 @@ function EmployeeProfileEditor({
   onSubmit,
   submitLabel = 'Save employee details',
   canEditRole = false,
+  roleValue,
+  onRoleChange,
   dailyWageRates,
 }) {
   const [permanentContract, setPermanentContract] = useState(() =>
@@ -4206,7 +4208,12 @@ function EmployeeProfileEditor({
       {canEditRole ? (
         <label>
           App role
-          <select name="profileRole" defaultValue={employee.role ?? 'harvester'} disabled={!canEdit}>
+          <select
+            name="profileRole"
+            value={roleValue ?? employee.role ?? 'harvester'}
+            onChange={(event) => onRoleChange?.(event.target.value)}
+            disabled={!canEdit}
+          >
             {employeeRoleOptions.map((option) => (
               <option key={option.value} value={option.value}>
                 {formatEmployeeRoleOptionLabel(option.label, employee, option.value, dailyWageRates)}
@@ -4406,6 +4413,8 @@ function EmployeeEditPage({
   const canEditRole = canEditEmployeeRoleForEmployee(currentUserDataEntryPermissions, employee)
   const canEditRoleAndPermissions = currentUser?.role === 'admin'
   const [permissionsSaveNote, setPermissionsSaveNote] = useState('')
+  const [detailsSaveNote, setDetailsSaveNote] = useState('')
+  const [draftRole, setDraftRole] = useState(employee?.role ?? 'harvester')
   const [selectedPages, setSelectedPages] = useState(() =>
     employee ? new Set(getBasePageListForEditor(employee.id, pagePermissionOverrides, employees)) : new Set(),
   )
@@ -4442,6 +4451,10 @@ function EmployeeEditPage({
     )
   }, [employee?.id, dataEntryPermissionSyncKey, employees, dataEntryPermissionOverrides])
 
+  useEffect(() => {
+    setDraftRole(employee?.role ?? 'harvester')
+  }, [employee?.id, employee?.role])
+
   if (!employee) {
     return (
       <section className="panel">
@@ -4474,16 +4487,26 @@ function EmployeeEditPage({
     if (!canEditRole) {
       return
     }
-    const formData = new FormData(event.currentTarget)
-    const nextRole = String(formData.get('employeeRole') ?? employee.role)
-    onUpdateEmployeeRole(employee.id, nextRole)
+    const result = onUpdateEmployeeRole(employee.id, draftRole)
     if (canEditRoleAndPermissions) {
       onSaveEmployeePageAccess(employee.id, [...selectedPages])
       onSaveEmployeeDataEntryPermissions(employee.id, [...selectedDataEntryPermissions])
-      setPermissionsSaveNote('Saved. Ask this person to sign out and back in to pick up new access.')
+      setPermissionsSaveNote(
+        result?.ok === false
+          ? result.message
+          : `${result?.message ? `${result.message} ` : ''}Page access saved. Ask this person to sign out and back in to pick up new access.`,
+      )
     } else {
-      setPermissionsSaveNote('Role saved.')
+      setPermissionsSaveNote(result?.message || 'Role saved.')
     }
+  }
+
+  function handleSaveEmployeeDetails(profile) {
+    const { role: _ignoredRole, ...details } = profile
+    const detailsResult = onUpdateEmployeeProfile(employee.id, details)
+    const roleResult = canEditRole ? onUpdateEmployeeRole(employee.id, draftRole) : null
+    const saved = [detailsResult?.message, roleResult?.message].filter(Boolean)
+    setDetailsSaveNote(saved.join(' ') || 'Saved.')
   }
 
   function toggleDataEntryPermission(permissionId) {
@@ -4532,10 +4555,10 @@ function EmployeeEditPage({
             <label>
               Role
               <select
-                key={employee.role}
                 name="employeeRole"
-                defaultValue={employee.role}
+                value={draftRole}
                 disabled={!canEditRole}
+                onChange={(event) => setDraftRole(event.target.value)}
               >
                 {employeeRoleOptions.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -4589,13 +4612,16 @@ function EmployeeEditPage({
             <p className="placeholder">Only Admin or Harvesting Manager can edit these fields.</p>
           )}
           <EmployeeProfileEditor
-            key={`${employee.id}-${employee.role}`}
+            key={employee.id}
             employee={employee}
             canEdit={canEditEmployeeProfile}
             canEditRole={canEditRole}
+            roleValue={draftRole}
+            onRoleChange={setDraftRole}
             dailyWageRates={dailyWageRates}
-            onSubmit={(profile) => onUpdateEmployeeProfile(employee.id, profile)}
+            onSubmit={handleSaveEmployeeDetails}
           />
+          {detailsSaveNote ? <p className="inline-hint">{detailsSaveNote}</p> : null}
         </article>
       </div>
     </section>
@@ -11175,7 +11201,7 @@ function App() {
 
   function handleUpdateEmployeeProfile(employeeId, profile) {
     if (!canMutateAppData(currentUser)) {
-      return
+      return { ok: false, message: 'You cannot change employee details.' }
     }
     const permissions = getEffectiveDataEntryPermissions(
       currentUser.id,
@@ -11183,8 +11209,9 @@ function App() {
       employees,
     )
     if (!permissions.has('employee-edit')) {
-      return
+      return { ok: false, message: 'You do not have permission to edit employee details.' }
     }
+    persistDelayRef.current = 0
     setEmployees((prev) =>
       prev.map((employee) => {
         if (employee.id !== employeeId) {
@@ -11205,6 +11232,7 @@ function App() {
         return next
       }),
     )
+    return { ok: true, message: 'Employee details saved.' }
   }
 
   function handleLogout() {

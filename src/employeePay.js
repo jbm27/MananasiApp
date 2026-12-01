@@ -205,7 +205,9 @@ export function getRuleBasedDailyWageKes(
 
 export function getEmployeeRoleHistory(employee) {
   if (Array.isArray(employee?.roleHistory) && employee.roleHistory.length > 0) {
-    return [...employee.roleHistory].sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate))
+    return [...employee.roleHistory].sort((a, b) =>
+      String(a?.effectiveDate ?? '').localeCompare(String(b?.effectiveDate ?? '')),
+    )
   }
   return [{ effectiveDate: '2000-01-01', role: employee?.role ?? 'harvester' }]
 }

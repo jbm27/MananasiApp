@@ -25,7 +25,6 @@ import {
   summarizeOverUnderTimeForEmployee,
 } from './overUnderTime.js'
 import { compareEmployeesByName, compareEmployeeWorkNumbers } from './employeeFields.js'
-import { getContractTypeLabel, getSeasonalGradeLabel } from './employeePay.js'
 import { countDaysWorkedFromAttendance } from './payroll.js'
 import { formatKenyaTime, toKenyaDateString } from './kenyaTime.js'
 import { getEmployeeClockTimesForDay, calculateDayWorkedHours } from './attendanceProcessing.js'
@@ -113,7 +112,6 @@ export default function AttendancePage({
   const [holidayStatus, setHolidayStatus] = useState('')
   const [holidayYear, setHolidayYear] = useState(today.slice(0, 4))
   const [employeeSearch, setEmployeeSearch] = useState('')
-  const [showSearchResults, setShowSearchResults] = useState(false)
   const [clockingEmployeeId, setClockingEmployeeId] = useState('')
   const [clockStatus, setClockStatus] = useState('')
   const [roleStatus, setRoleStatus] = useState('')
@@ -123,26 +121,7 @@ export default function AttendancePage({
     () => [...employees].sort(compareEmployeesByName),
     [employees],
   )
-  const employeeSearchQuery = employeeSearch.trim().toLowerCase()
-  const isSearchingEmployees = employeeSearchQuery.length > 0
-  const employeeSearchResults = useMemo(() => {
-    if (!employeeSearchQuery) {
-      return []
-    }
-    return sortedEmployees.filter((employee) => {
-      const searchableText = [
-        employee.name,
-        employee.id,
-        employee.phone,
-        employee.email,
-        employee.position,
-        getRoleLabel(employee.role),
-      ]
-        .map((value) => String(value ?? '').toLowerCase())
-        .join(' ')
-      return searchableText.includes(employeeSearchQuery)
-    })
-  }, [sortedEmployees, employeeSearchQuery, getRoleLabel])
+  const registerSearchQuery = employeeSearch.trim().toLowerCase()
   const calculatedLeaveDays = useMemo(
     () => countLeaveDays(leaveStartDate, leaveEndDate, publicHolidays),
     [leaveStartDate, leaveEndDate, publicHolidays],
@@ -344,10 +323,26 @@ export default function AttendancePage({
     return [...known, ...extra].sort((a, b) => a.label.localeCompare(b.label))
   }, [employees, roleOptions, registerRoleFilter, getRoleLabel])
 
-  const visibleRegisterRows =
-    registerRoleFilter === 'all'
-      ? registerRows
-      : registerRows.filter((row) => row.roleValue === registerRoleFilter)
+  const visibleRegisterRows = registerRows.filter((row) => {
+    if (registerRoleFilter !== 'all' && row.roleValue !== registerRoleFilter) {
+      return false
+    }
+    if (!registerSearchQuery) {
+      return true
+    }
+    const employee = employees.find((item) => item.id === row.id)
+    const searchableText = [
+      row.name,
+      row.id,
+      row.role,
+      employee?.phone,
+      employee?.email,
+      employee?.position,
+    ]
+      .map((value) => String(value ?? '').toLowerCase())
+      .join(' ')
+    return searchableText.includes(registerSearchQuery)
+  })
   const selectedRoleLabel =
     registerRoleChoices.find((option) => option.value === registerRoleFilter)?.label ??
     getRoleLabel(registerRoleFilter)
@@ -616,20 +611,21 @@ export default function AttendancePage({
 
       <div className="employee-search-toolbar">
         <label className="employee-search-field">
-          Search employees
+          Search register
           <input
             type="search"
             value={employeeSearch}
             onChange={(event) => {
               setEmployeeSearch(event.target.value)
               if (event.target.value.trim()) {
-                setShowSearchResults(true)
+                setShowRegister(true)
               }
             }}
             placeholder="Name, work no, phone, email, position, or role"
+            aria-label="Search the register"
           />
         </label>
-        {isSearchingEmployees ? (
+        {registerSearchQuery ? (
           <button type="button" className="secondary-button" onClick={() => setEmployeeSearch('')}>
             Clear search
           </button>
@@ -640,70 +636,6 @@ export default function AttendancePage({
           </Link>
         ) : null}
       </div>
-
-      {isSearchingEmployees ? (
-        <CollapsibleSection
-          title={`Search results (${employeeSearchResults.length})`}
-          isOpen={showSearchResults}
-          onToggle={() => setShowSearchResults((open) => !open)}
-        >
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Work No</th>
-                  <th>Name</th>
-                  <th>Role</th>
-                  <th>Contract</th>
-                  <th>Clock-in</th>
-                  {canOpenEmployeeRecord ? <th>View details</th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {employeeSearchResults.map((employee) => (
-                  <tr key={employee.id}>
-                    <td>
-                      <code>{employee.id}</code>
-                    </td>
-                    <td>{employee.name}</td>
-                    <td>{getRoleLabel(employee.role)}</td>
-                    <td>
-                      {getContractTypeLabel(employee.contractType)}
-                      {employee.contractType === 'seasonal' && employee.seasonalGrade
-                        ? ` (${getSeasonalGradeLabel(employee.seasonalGrade)})`
-                        : ''}
-                    </td>
-                    <td>
-                      <span
-                        className={
-                          clockedInIds.includes(employee.id) ? 'badge badge-on' : 'badge badge-off'
-                        }
-                      >
-                        {clockedInIds.includes(employee.id) ? 'Clocked In' : 'Not Clocked In'}
-                      </span>
-                    </td>
-                    {canOpenEmployeeRecord ? (
-                      <td>
-                        <Link
-                          to={`/employees/${employee.id}?from=${periodFrom}&to=${periodTo}`}
-                          className="action-link"
-                        >
-                          View details
-                        </Link>
-                      </td>
-                    ) : null}
-                  </tr>
-                ))}
-                {employeeSearchResults.length === 0 ? (
-                  <tr>
-                    <td colSpan={canOpenEmployeeRecord ? 6 : 5}>No employees match your search.</td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        </CollapsibleSection>
-      ) : null}
 
       <CollapsibleSection
         title="Register"
@@ -892,7 +824,18 @@ export default function AttendancePage({
                   <td>
                     <code>{row.id}</code>
                   </td>
-                  <td>{row.name}</td>
+                  <td>
+                    {canOpenEmployeeRecord ? (
+                      <Link
+                        to={`/employees/${row.id}?from=${periodFrom}&to=${periodTo}`}
+                        className="action-link"
+                      >
+                        {row.name}
+                      </Link>
+                    ) : (
+                      row.name
+                    )}
+                  </td>
                   <td>
                     {canEditRole ? (
                       <select
@@ -1008,9 +951,11 @@ export default function AttendancePage({
               {visibleRegisterRows.length === 0 && (
                 <tr>
                   <td colSpan={registerColumnCount}>
-                    {registerRoleFilter === 'all'
-                      ? 'No employees found.'
-                      : `No ${selectedRoleLabel} employees found.`}
+                    {registerSearchQuery
+                      ? 'No employees match your search.'
+                      : registerRoleFilter === 'all'
+                        ? 'No employees found.'
+                        : `No ${selectedRoleLabel} employees found.`}
                   </td>
                 </tr>
               )}
