@@ -88,6 +88,8 @@ export default function PurificationPage({
   selectedBatchFilter,
   onSelectedBatchFilterChange,
   availableBatches,
+  canClockStaff = false,
+  onClockEmployee,
 }) {
   const canManage = currentUserDataEntryPermissions.has('purification-entry')
   const [showReceipts, setShowReceipts] = useState(true)
@@ -105,6 +107,9 @@ export default function PurificationPage({
     baleCount: '',
   })
   const [attendanceViewingEmployeeId, setAttendanceViewingEmployeeId] = useState('')
+  const [showTeamClock, setShowTeamClock] = useState(true)
+  const [clockingEmployeeId, setClockingEmployeeId] = useState('')
+  const [clockStatus, setClockStatus] = useState('')
 
   const clockedInSupervisors = employees
     .filter(
@@ -339,6 +344,24 @@ export default function PurificationPage({
   }
 
   const viewingAttendance = attendanceRows.find((row) => row.id === attendanceViewingEmployeeId)
+  const teamToClock = employees
+    .filter((employee) => employee.role === 'reactor-supervisor' || employee.role === 'reactor-operator')
+    .slice()
+    .sort((a, b) => compareEmployeesByName(a, b))
+
+  async function handleClockTeamMember(employeeId, eventType) {
+    if (!canClockStaff || !onClockEmployee) {
+      return
+    }
+    setClockingEmployeeId(employeeId)
+    setClockStatus('')
+    try {
+      const result = await onClockEmployee(employeeId, eventType)
+      setClockStatus(result?.message ?? '')
+    } finally {
+      setClockingEmployeeId('')
+    }
+  }
 
   return (
     <section className="panel">
@@ -350,6 +373,71 @@ export default function PurificationPage({
         team, the fibre used, the purified fibre produced, the water used, and an efficiency
         factor (purified kg / PPUR kg). Two runs are expected on each shift.
       </p>
+
+      {canClockStaff ? (
+        <CollapsibleSection
+          title="Clock the reactor team"
+          isOpen={showTeamClock}
+          onToggle={() => setShowTeamClock((prev) => !prev)}
+        >
+          <p className="inline-hint">
+            Clock reactor supervisors and operators in or out here. They can be selected on a run
+            once they are clocked in.
+          </p>
+          {clockStatus ? <p className="inline-hint">{clockStatus}</p> : null}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {teamToClock.map((employee) => {
+                  const clockedIn = clockedInIds.includes(employee.id)
+                  return (
+                    <tr key={employee.id}>
+                      <td>{employee.name}</td>
+                      <td>
+                        {employee.role === 'reactor-supervisor' ? 'Reactor Supervisor' : 'Reactor Operator'}
+                      </td>
+                      <td>
+                        <span className={clockedIn ? 'badge badge-on' : 'badge badge-off'}>
+                          {clockedIn ? 'Clocked In' : 'Not Clocked In'}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={clockingEmployeeId === employee.id}
+                          onClick={() =>
+                            handleClockTeamMember(employee.id, clockedIn ? 'clock_out' : 'clock_in')
+                          }
+                        >
+                          {clockingEmployeeId === employee.id
+                            ? 'Saving…'
+                            : clockedIn
+                              ? 'Clock out'
+                              : 'Clock in'}
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+                {teamToClock.length === 0 ? (
+                  <tr>
+                    <td colSpan="4">No reactor supervisors or operators are on file.</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </CollapsibleSection>
+      ) : null}
 
       <div className="form-grid">
         <label>

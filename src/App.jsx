@@ -360,7 +360,7 @@ const DEFAULT_PAGE_ACCESS_BY_EMPLOYEE_ID = {
   ],
   '0007': ['dashboard', 'harvesting', 'haulage', 'worker-transport'],
   '0012': ['dashboard', 'harvesting'],
-  '0015': ['dashboard', 'attendance', 'purification', 'carding'],
+  '0015': ['dashboard', 'purification', 'carding'],
 }
 
 function readPagePermissionOverrides() {
@@ -647,32 +647,6 @@ function canEditFinalizedInvoice(currentUser, overrides, employees) {
   return getEffectiveDataEntryPermissions(currentUser.id, overrides, employees).has(
     'invoice-edit-finalized',
   )
-}
-
-function mergeEffectivePagePermissions(employeeIds, overrides, employees) {
-  const merged = new Set()
-  for (const employeeId of employeeIds) {
-    if (!employeeId) {
-      continue
-    }
-    for (const pageId of getEffectivePagePermissions(employeeId, overrides, employees)) {
-      merged.add(pageId)
-    }
-  }
-  return merged
-}
-
-function mergeEffectiveDataEntryPermissions(employeeIds, overrides, employees) {
-  const merged = new Set()
-  for (const employeeId of employeeIds) {
-    if (!employeeId) {
-      continue
-    }
-    for (const permissionId of getEffectiveDataEntryPermissions(employeeId, overrides, employees)) {
-      merged.add(permissionId)
-    }
-  }
-  return merged
 }
 
 function getClockedInEmployeesWithDataEntryPermission(
@@ -10950,16 +10924,12 @@ function App() {
       .catch(() => {})
   }, [ready])
 
-  const permissionEmployeeIds = useMemo(() => {
-    const ids = [...clockedInIds]
-    if (currentUser?.id) {
-      ids.push(currentUser.id)
-    }
-    return [...new Set(ids)]
-  }, [clockedInIds, currentUser])
   const allowedPages = useMemo(
-    () => mergeEffectivePagePermissions(permissionEmployeeIds, pagePermissionOverrides, employees),
-    [permissionEmployeeIds, pagePermissionOverrides, employees],
+    () =>
+      currentUser
+        ? getEffectivePagePermissions(currentUser.id, pagePermissionOverrides, employees)
+        : new Set(),
+    [currentUser, pagePermissionOverrides, employees],
   )
   const readOnlyMode = !canMutateAppData(currentUser)
   const canEditFinalizedInvoices = canEditFinalizedInvoice(
@@ -10969,12 +10939,14 @@ function App() {
   )
   const currentUserDataEntryPermissions = useMemo(
     () =>
-      mergeEffectiveDataEntryPermissions(
-        permissionEmployeeIds,
-        dataEntryPermissionOverrides,
-        employees,
-      ),
-    [permissionEmployeeIds, dataEntryPermissionOverrides, employees],
+      currentUser
+        ? getEffectiveDataEntryPermissions(
+            currentUser.id,
+            dataEntryPermissionOverrides,
+            employees,
+          )
+        : new Set(),
+    [currentUser, dataEntryPermissionOverrides, employees],
   )
 
   const signInEmployees = useMemo(
@@ -13476,6 +13448,8 @@ function App() {
                 selectedBatchFilter={purificationBatchFilter}
                 onSelectedBatchFilterChange={setPurificationBatchFilter}
                 availableBatches={availableBatchNumbers}
+                canClockStaff={currentUserDataEntryPermissions.has('attendance-clock')}
+                onClockEmployee={handleClockEmployee}
               />
             }
           />
@@ -13500,6 +13474,8 @@ function App() {
                 selectedBatchFilter={cardingBatchFilter}
                 onSelectedBatchFilterChange={setCardingBatchFilter}
                 availableBatches={availableBatchNumbers}
+                canClockStaff={currentUserDataEntryPermissions.has('attendance-clock')}
+                onClockEmployee={handleClockEmployee}
               />
             }
           />
