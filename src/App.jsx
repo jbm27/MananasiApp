@@ -12130,17 +12130,23 @@ function App() {
     if (!input.date || shiftNumber == null) {
       return { ok: false, message: 'Choose a date and shift 1, 2, or 3.' }
     }
-    const production = normalizePurificationProduction(input)
+    const existing = input.id ? purificationRuns.find((run) => run.id === input.id) : null
+    if (input.id && !existing) {
+      return { ok: false, message: 'Purification run could not be found.' }
+    }
+    const production = normalizePurificationProduction({
+      ...input,
+      outputKg:
+        input.outputKg === undefined || input.outputKg === null
+          ? (existing?.outputKg ?? '')
+          : input.outputKg,
+    })
     if (production.error) {
       return { ok: false, message: production.error }
     }
     const team = namedFinishingTeam(input.supervisorId, input.operatorIds)
     if (team.error) {
       return { ok: false, message: team.error }
-    }
-    const existing = input.id ? purificationRuns.find((run) => run.id === input.id) : null
-    if (input.id && !existing) {
-      return { ok: false, message: 'Purification run could not be found.' }
     }
     const runNumber = existing
       ? Number(existing.runNumber)
@@ -12180,11 +12186,91 @@ function App() {
         ? prev.map((run) => (run.id === existing.id ? nextRun : run))
         : [nextRun, ...prev],
     )
+    const outputNote =
+      !existing && !(Number(nextRun.outputKg) > 0)
+        ? ' Dried output can be recorded once the fibre has been weighed.'
+        : ''
     return {
       ok: true,
       message: existing
         ? `Shift ${shiftNumber} run ${runNumber} updated.`
-        : `Shift ${shiftNumber} run ${runNumber} saved.`,
+        : `Shift ${shiftNumber} run ${runNumber} saved.${outputNote}`,
+    }
+  }
+
+  function handleRecordPurificationOutput(input) {
+    if (!canMutateAppData(currentUser) || !currentUserDataEntryPermissions.has('purification-entry')) {
+      return { ok: false, message: 'You do not have permission to record purification output.' }
+    }
+    const existing = purificationRuns.find((run) => run.id === input?.runId)
+    if (!existing) {
+      return { ok: false, message: 'Select the reactor run this dried fibre came from.' }
+    }
+    if (!input?.weighedDate) {
+      return { ok: false, message: 'Choose the date the dried fibre was weighed.' }
+    }
+    const production = normalizePurificationProduction({
+      sourceStockCode: existing.sourceStockCode,
+      inputKg: existing.inputKg,
+      outputKg: input.outputKg,
+      waterLitres: existing.waterLitres,
+    })
+    if (production.error) {
+      return { ok: false, message: production.error }
+    }
+    if (!(production.value.outputKg > 0)) {
+      return { ok: false, message: 'Enter the dried purified fibre weight.' }
+    }
+    const nextRun = {
+      ...existing,
+      ...production.value,
+      outputWeighedDate: input.weighedDate,
+    }
+    const shortfall = describeStockShortfall(balancesByStockCode(availableLooseStockOptions), [
+      ...purificationStockDeltas(existing, -1),
+      ...purificationStockDeltas(nextRun, 1),
+    ])
+    if (shortfall) {
+      return { ok: false, message: shortfall }
+    }
+    setPurificationRuns((prev) => prev.map((run) => (run.id === existing.id ? nextRun : run)))
+    return {
+      ok: true,
+      message: `Recorded ${nextRun.outputKg} kg of dried fibre for shift ${existing.shiftNumber} run ${existing.runNumber} as ${nextRun.outputStockCode}.`,
+    }
+  }
+
+  function handleClearPurificationOutput(runId) {
+    if (!canMutateAppData(currentUser) || !currentUserDataEntryPermissions.has('purification-entry')) {
+      return { ok: false, message: 'You do not have permission to change purification output.' }
+    }
+    const existing = purificationRuns.find((run) => run.id === runId)
+    if (!existing) {
+      return { ok: false, message: 'Purification run could not be found.' }
+    }
+    if (!(Number(existing.outputKg) > 0)) {
+      return { ok: false, message: 'This run does not have a dried output yet.' }
+    }
+    const nextRun = {
+      ...existing,
+      outputKg: 0,
+      efficiency: null,
+      outputWeighedDate: '',
+    }
+    const shortfall = describeStockShortfall(balancesByStockCode(availableLooseStockOptions), [
+      ...purificationStockDeltas(existing, -1),
+      ...purificationStockDeltas(nextRun, 1),
+    ])
+    if (shortfall) {
+      return {
+        ok: false,
+        message: 'This dried output cannot be cleared because the purified fibre has already been used.',
+      }
+    }
+    setPurificationRuns((prev) => prev.map((run) => (run.id === existing.id ? nextRun : run)))
+    return {
+      ok: true,
+      message: `Cleared the dried output for shift ${existing.shiftNumber} run ${existing.runNumber}. The run can be weighed again.`,
     }
   }
 
@@ -13471,6 +13557,8 @@ function App() {
                 receivableStockOptions={invoiceStockCatalog}
                 balingRecords={balingRecords}
                 onSavePurificationRun={handleSavePurificationRun}
+                onRecordPurificationOutput={handleRecordPurificationOutput}
+                onClearPurificationOutput={handleClearPurificationOutput}
                 onDeletePurificationRun={handleDeletePurificationRun}
                 onSavePurificationReceipt={handleSavePurificationReceipt}
                 onDeletePurificationReceipt={handleDeletePurificationReceipt}

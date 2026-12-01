@@ -22,7 +22,6 @@ const EMPTY_FORM = {
   operatorIds: [],
   sourceStockCode: '',
   inputKg: '',
-  outputKg: '',
   waterLitres: '',
 }
 
@@ -78,6 +77,8 @@ export default function PurificationPage({
   receivableStockOptions = [],
   balingRecords = [],
   onSavePurificationRun,
+  onRecordPurificationOutput,
+  onClearPurificationOutput,
   onDeletePurificationRun,
   onSavePurificationReceipt,
   onDeletePurificationReceipt,
@@ -94,11 +95,16 @@ export default function PurificationPage({
   const canManage = currentUserDataEntryPermissions.has('purification-entry')
   const [showReceipts, setShowReceipts] = useState(true)
   const [showEntry, setShowEntry] = useState(false)
+  const [showOutput, setShowOutput] = useState(false)
   const [showRuns, setShowRuns] = useState(true)
   const [showAttendance, setShowAttendance] = useState(false)
   const [editingId, setEditingId] = useState('')
   const [form, setForm] = useState({ ...EMPTY_FORM, date: dateTo })
   const [status, setStatus] = useState('')
+  const [outputRunId, setOutputRunId] = useState('')
+  const [outputKg, setOutputKg] = useState('')
+  const [outputWeighedDate, setOutputWeighedDate] = useState(dateTo)
+  const [outputStatus, setOutputStatus] = useState('')
   const [receiptStatus, setReceiptStatus] = useState('')
   const [receiptForm, setReceiptForm] = useState({
     date: dateTo,
@@ -150,10 +156,13 @@ export default function PurificationPage({
     return Number(b.runNumber) - Number(a.runNumber)
   })
 
-  const totalInputKg = filteredRuns.reduce((sum, run) => sum + (Number(run.inputKg) || 0), 0)
   const totalOutputKg = filteredRuns.reduce((sum, run) => sum + (Number(run.outputKg) || 0), 0)
+  const weighedInputKg = filteredRuns.reduce(
+    (sum, run) => sum + (Number(run.outputKg) > 0 ? Number(run.inputKg) || 0 : 0),
+    0,
+  )
   const totalWater = filteredRuns.reduce((sum, run) => sum + (Number(run.waterLitres) || 0), 0)
-  const overallEfficiency = totalInputKg > 0 ? totalOutputKg / totalInputKg : null
+  const overallEfficiency = weighedInputKg > 0 ? totalOutputKg / weighedInputKg : null
   const nextRunNumber = nextPurificationRunNumber(purificationRuns, form.date, form.shiftNumber)
   const runsAlreadyOnShift = purificationRuns.filter(
     (run) => run.date === form.date && Number(run.shiftNumber) === Number(form.shiftNumber) && run.id !== editingId,
@@ -161,6 +170,19 @@ export default function PurificationPage({
   const warnings = staffingWarnings(form.supervisorId, form.operatorIds.length)
   const previewOutputCode = purificationOutputStockCode(form.sourceStockCode)
   const editingRun = purificationRuns.find((run) => run.id === editingId)
+  const outputRun = purificationRuns.find((run) => run.id === outputRunId) ?? null
+  const outputChoices = purificationRuns
+    .filter((run) => !(Number(run.outputKg) > 0) || run.id === outputRunId)
+    .slice()
+    .sort((a, b) => {
+      if (a.date !== b.date) {
+        return b.date.localeCompare(a.date)
+      }
+      if (Number(a.shiftNumber) !== Number(b.shiftNumber)) {
+        return Number(b.shiftNumber) - Number(a.shiftNumber)
+      }
+      return Number(b.runNumber) - Number(a.runNumber)
+    })
   const ubrOptions = useMemo(
     () =>
       stockOptionsForEntry(looseStockOptions, selectedBatchFilter, form.sourceStockCode, {
@@ -285,7 +307,6 @@ export default function PurificationPage({
       operatorIds: [...(run.operatorIds ?? [])],
       sourceStockCode: run.sourceStockCode ?? '',
       inputKg: run.inputKg > 0 ? String(run.inputKg) : '',
-      outputKg: run.outputKg > 0 ? String(run.outputKg) : '',
       waterLitres: run.waterLitres > 0 ? String(run.waterLitres) : '',
     })
     setStatus('')
@@ -312,7 +333,6 @@ export default function PurificationPage({
       operatorIds: form.operatorIds,
       sourceStockCode: form.sourceStockCode,
       inputKg: form.inputKg,
-      outputKg: form.outputKg,
       waterLitres: form.waterLitres,
     })
     if (!result.ok) {
@@ -340,6 +360,60 @@ export default function PurificationPage({
     setStatus(result.message)
     if (result.ok && editingId === run.id) {
       cancelEditing()
+    }
+    if (result.ok && outputRunId === run.id) {
+      resetOutputForm()
+    }
+  }
+
+  function resetOutputForm(message = '') {
+    setOutputRunId('')
+    setOutputKg('')
+    setOutputWeighedDate(dateTo)
+    setOutputStatus(message)
+  }
+
+  function startRecordingOutput(run) {
+    setOutputRunId(run.id)
+    setOutputKg(run.outputKg > 0 ? String(run.outputKg) : '')
+    setOutputWeighedDate(run.outputWeighedDate || dateTo)
+    setOutputStatus('')
+    setShowOutput(true)
+  }
+
+  function handleRecordOutput(event) {
+    event.preventDefault()
+    if (!canManage) {
+      setOutputStatus('You do not have permission to record purification output.')
+      return
+    }
+    const result = onRecordPurificationOutput?.({
+      runId: outputRunId,
+      outputKg,
+      weighedDate: outputWeighedDate,
+    })
+    if (!result?.ok) {
+      setOutputStatus(result?.message ?? 'Could not record the dried output.')
+      return
+    }
+    resetOutputForm(result.message)
+    setShowRuns(true)
+  }
+
+  function handleClearOutput(run) {
+    if (!canManage) {
+      return
+    }
+    const confirmed = window.confirm(
+      `Clear the dried output for shift ${run.shiftNumber} run ${run.runNumber}? The purified fibre will leave stock, and the run can be weighed again.`,
+    )
+    if (!confirmed) {
+      return
+    }
+    const result = onClearPurificationOutput?.(run.id)
+    setOutputStatus(result?.message ?? 'Could not clear the dried output.')
+    if (result?.ok && outputRunId === run.id) {
+      resetOutputForm()
     }
   }
 
@@ -369,9 +443,10 @@ export default function PurificationPage({
       <p>
         Fibre is received into purification before it goes into the reactor. Loose or baled
         unbrushed (UBR) and brushed (BRS) fibre can be received. Bales are broken, and the fibre
-        is held together as PPUR for that batch. Reactor runs then take PPUR fibre. Each run has a
-        team, the fibre used, the purified fibre produced, the water used, and an efficiency
-        factor (purified kg / PPUR kg). Two runs are expected on each shift.
+        is held together as PPUR for that batch. Reactor runs then take PPUR fibre. Record the run
+        when the fibre goes in. The purified weight is added to that run later, once the fibre has
+        dried and can be weighed. Efficiency is purified kg divided by the PPUR that went in. Two
+        runs are expected on each shift.
       </p>
 
       {canClockStaff ? (
@@ -714,16 +789,6 @@ export default function PurificationPage({
             />
           </label>
           <label>
-            Purified Fibre Out (kg)
-            <input
-              type="number"
-              min="0"
-              step="0.1"
-              value={form.outputKg}
-              onChange={(event) => updateForm('outputKg', event.target.value)}
-            />
-          </label>
-          <label>
             Water Used (L)
             <input
               type="number"
@@ -747,13 +812,8 @@ export default function PurificationPage({
               ? ' This shift already has the two runs usually expected. You can still add another.'
               : ''}
             {previewOutputCode
-              ? ` Purified fibre will be stocked as ${previewOutputCode}.`
-              : ' Purified fibre is stocked as PUR for the batch, for example 2026-024-PUR.'}
-            {form.inputKg && form.outputKg
-              ? ` Efficiency ${formatEfficiencyRatio(
-                  efficiencyPreview(form.inputKg, form.outputKg),
-                )}.`
-              : ''}
+              ? ` Once it has dried, the weighed fibre will be stocked as ${previewOutputCode}.`
+              : ' Dried purified fibre is stocked as PUR for the batch, for example 2026-024-PUR.'}
           </p>
           {warnings.length > 0 ? (
             <div className="staffing-warning" role="alert">
@@ -776,6 +836,86 @@ export default function PurificationPage({
           </div>
         </form>
         {status ? <div className="placeholder">{status}</div> : null}
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title={outputRun && Number(outputRun.outputKg) > 0 ? 'Edit Dried Output' : 'Record Dried Output'}
+        isOpen={showOutput}
+        onToggle={() => setShowOutput((prev) => !prev)}
+        canExpand={canManage}
+        deniedMessage="You do not have permission to record purification output."
+      >
+        <form className="form-grid" onSubmit={handleRecordOutput}>
+          <label>
+            Reactor run
+            <select
+              value={outputRunId}
+              onChange={(event) => {
+                const nextId = event.target.value
+                const nextRun = purificationRuns.find((run) => run.id === nextId)
+                setOutputRunId(nextId)
+                setOutputKg(nextRun?.outputKg > 0 ? String(nextRun.outputKg) : '')
+                setOutputWeighedDate(nextRun?.outputWeighedDate || dateTo)
+              }}
+              disabled={Boolean(outputRun && Number(outputRun.outputKg) > 0)}
+            >
+              <option value="">Select a run waiting to be weighed</option>
+              {outputChoices.map((run) => (
+                <option key={run.id} value={run.id}>
+                  {formatDisplayDate(run.date)} | Shift {run.shiftNumber} | Run {run.runNumber} |{' '}
+                  {run.sourceStockCode || 'No stock'} | {run.inputKg} kg in
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Weighing date
+            <input
+              type="date"
+              value={outputWeighedDate}
+              onChange={(event) => setOutputWeighedDate(event.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Dried purified fibre (kg)
+            <input
+              type="number"
+              min="0.1"
+              step="0.1"
+              value={outputKg}
+              onChange={(event) => setOutputKg(event.target.value)}
+              required
+            />
+          </label>
+          <p className="inline-hint">
+            {outputRun
+              ? `This weight is applied to shift ${outputRun.shiftNumber} run ${outputRun.runNumber} and stocked as ${
+                  outputRun.outputStockCode || purificationOutputStockCode(outputRun.sourceStockCode)
+                }.${
+                  outputKg
+                    ? ` Efficiency ${formatEfficiencyRatio(
+                        efficiencyPreview(outputRun.inputKg, outputKg),
+                      )}.`
+                    : ''
+                }`
+              : 'Choose the reactor run, then enter the weight once the fibre has dried.'}
+          </p>
+          <div className="record-edit-actions">
+            <button type="submit">
+              {outputRun && Number(outputRun.outputKg) > 0 ? 'Save dried output' : 'Record dried output'}
+            </button>
+            {outputRunId ? (
+              <button type="button" className="secondary-button" onClick={() => resetOutputForm()}>
+                Cancel
+              </button>
+            ) : null}
+          </div>
+        </form>
+        {outputChoices.length === 0 ? (
+          <p className="inline-hint">Every reactor run in the list already has a dried weight.</p>
+        ) : null}
+        {outputStatus ? <div className="placeholder">{outputStatus}</div> : null}
       </CollapsibleSection>
 
       <CollapsibleSection title="Runs" isOpen={showRuns} onToggle={() => setShowRuns((prev) => !prev)}>
@@ -809,14 +949,22 @@ export default function PurificationPage({
                   <td>{run.sourceStockCode || '—'}</td>
                   <td>{run.inputKg > 0 ? run.inputKg : '—'}</td>
                   <td>{run.outputStockCode || '—'}</td>
-                  <td>{run.outputKg > 0 ? run.outputKg : '—'}</td>
-                  <td>{formatEfficiencyRatio(run.efficiency)}</td>
+                  <td>{run.outputKg > 0 ? run.outputKg : 'Pending'}</td>
+                  <td>{run.outputKg > 0 ? formatEfficiencyRatio(run.efficiency) : 'Pending'}</td>
                   <td>{run.waterLitres > 0 ? run.waterLitres : '—'}</td>
                   <td>
                     {canManage ? (
                       <div className="record-edit-actions">
+                        <button type="button" onClick={() => startRecordingOutput(run)}>
+                          {run.outputKg > 0 ? 'Edit output' : 'Record output'}
+                        </button>
+                        {run.outputKg > 0 ? (
+                          <button type="button" className="secondary-button" onClick={() => handleClearOutput(run)}>
+                            Clear output
+                          </button>
+                        ) : null}
                         <button type="button" onClick={() => startEditing(run)}>
-                          Edit
+                          Edit run
                         </button>
                         <button type="button" className="secondary-button" onClick={() => handleDelete(run)}>
                           Delete

@@ -410,26 +410,25 @@ export function normalizePurificationProduction(input) {
   if ([inputKg, outputKg, waterLitres].some((value) => !Number.isFinite(value) || value < 0)) {
     return { error: 'Fibre masses and water must be zero or positive numbers.' }
   }
-  if (inputKg === 0 && outputKg > 0) {
+  if (!(inputKg > 0)) {
     return { error: 'Enter the pre-purification fibre mass that went into the reactor.' }
   }
-  if ((inputKg > 0 || outputKg > 0) && !isPurificationSourceStockCode(sourceStockCode)) {
+  if (!isPurificationSourceStockCode(sourceStockCode)) {
     return { error: 'Select the pre-purification (PPUR) stock the fibre was taken from.' }
   }
   const roundedInput = roundKg(inputKg)
   const roundedOutput = roundKg(outputKg)
-  const hasFibre = roundedInput > 0
   return {
     error: '',
     value: {
-      sourceStockCode: hasFibre ? canonicalizeFibreStockCode(sourceStockCode) : '',
-      batchNumber: hasFibre ? batchFromTraceableStockCode(sourceStockCode) : '',
-      machine: hasFibre ? machineFromTraceableStockCode(sourceStockCode) : '',
+      sourceStockCode: canonicalizeFibreStockCode(sourceStockCode),
+      batchNumber: batchFromTraceableStockCode(sourceStockCode),
+      machine: machineFromTraceableStockCode(sourceStockCode),
       inputKg: roundedInput,
-      outputKg: hasFibre ? roundedOutput : 0,
-      outputStockCode: hasFibre ? purificationOutputStockCode(sourceStockCode) : '',
+      outputKg: roundedOutput,
+      outputStockCode: purificationOutputStockCode(sourceStockCode),
       waterLitres: roundKg(waterLitres),
-      efficiency: hasFibre ? efficiencyRatio(roundedInput, roundedOutput) : null,
+      efficiency: roundedOutput > 0 ? efficiencyRatio(roundedInput, roundedOutput) : null,
     },
   }
 }
