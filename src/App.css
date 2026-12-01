@@ -1034,6 +1034,11 @@ th {
   padding: 0.35rem 0.5rem;
 }
 
+.table-role-select {
+  min-width: 12rem;
+  max-width: 16rem;
+}
+
 .payroll-section-approval {
   display: flex;
   flex-wrap: wrap;

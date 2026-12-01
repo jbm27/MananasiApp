@@ -13,11 +13,8 @@ import {
   normalizeBatchNumber,
 } from './fibreFinishing.js'
 
-function staffingWarnings(supervisorId, attendantCount) {
+function staffingWarnings(attendantCount) {
   const warnings = []
-  if (!supervisorId) {
-    warnings.push('No carding supervisor selected.')
-  }
   if (attendantCount === 0) {
     warnings.push('No carding attendants selected.')
   }
@@ -141,7 +138,7 @@ export default function CardingPage({
   const totalInputKg = visibleLines.reduce((sum, line) => sum + (Number(line.inputKg) || 0), 0)
   const totalOutputKg = visibleLines.reduce((sum, line) => sum + (Number(line.outputKg) || 0), 0)
   const overallEfficiency = totalInputKg > 0 ? totalOutputKg / totalInputKg : null
-  const warnings = staffingWarnings(supervisorId, attendantIds.length)
+  const warnings = staffingWarnings(attendantIds.length)
   const selectedLineShift =
     cardingShifts.find((shift) => shift.id === lineShiftId) ?? filteredShifts[0] ?? cardingShifts[0]
   const activeLineShiftId = lineShiftId || selectedLineShift?.id || ''
@@ -441,7 +438,7 @@ export default function CardingPage({
         isOpen={showShiftEntry}
         onToggle={() => setShowShiftEntry((prev) => !prev)}
         canExpand={canManage}
-        deniedMessage="Only Admin, Production Manager, or Carding Supervisor can record carding shifts."
+        deniedMessage="You do not have permission to record carding shifts."
       >
         <form className="form-grid" onSubmit={handleSaveShift}>
           <label>
@@ -471,9 +468,9 @@ export default function CardingPage({
             />
           </label>
           <label>
-            Carding Supervisor ({editingShiftId ? 'all' : 'clocked in'})
+            Carding Supervisor (optional, {editingShiftId ? 'all' : 'clocked in'})
             <select value={supervisorId} onChange={(event) => setSupervisorId(event.target.value)}>
-              <option value="">Select supervisor</option>
+              <option value="">No supervisor</option>
               {supervisorChoices.map((person) => (
                 <option key={person.id} value={person.id}>
                   {person.name}
@@ -505,6 +502,7 @@ export default function CardingPage({
               ? `All fibre on this shift will be stocked as ${cardedGrade(fibreLength) || 'CAR…'}.`
               : 'Enter the length once for the shift. Every output on the shift uses it.'}
             {lengthLocked ? ' Length is fixed because carded output has already been recorded.' : ''}
+            {' '}Leave the supervisor blank when the line is running without one.
           </p>
           {warnings.length > 0 ? (
             <div className="staffing-warning" role="alert">
@@ -533,7 +531,7 @@ export default function CardingPage({
         isOpen={showLineEntry}
         onToggle={() => setShowLineEntry((prev) => !prev)}
         canExpand={canManage}
-        deniedMessage="Only Admin, Production Manager, or Carding Supervisor can record carding output."
+        deniedMessage="You do not have permission to record carding output."
       >
         <form className="form-grid" onSubmit={handleSaveLine}>
           <label>

@@ -42,6 +42,8 @@ function CollapsibleSection({ title, isOpen, onToggle, children }) {
   )
 }
 
+const NO_ROLE_OPTIONS = []
+
 function formatDisplayDate(isoDate) {
   if (!isoDate) {
     return '—'
@@ -72,6 +74,11 @@ export default function AttendancePage({
   readOnly = false,
   canAddEmployee = false,
   canOpenEmployeeRecord = false,
+  roleOptions = NO_ROLE_OPTIONS,
+  onUpdateEmployeeRole,
+  canEditEmployeeRole = () => false,
+  canClockStaff = false,
+  onClockEmployee,
 }) {
   const today = toKenyaDateString(new Date())
   const [showRegister, setShowRegister] = useState(false)
@@ -81,6 +88,7 @@ export default function AttendancePage({
   const [periodFrom, setPeriodFrom] = useState(dateFrom)
   const [periodTo, setPeriodTo] = useState(dateTo)
   const [registerFilterMode, setRegisterFilterMode] = useState('date-range')
+  const [registerRoleFilter, setRegisterRoleFilter] = useState('all')
   const [registerSortMode, setRegisterSortMode] = useState('name')
   const [periodAttendanceEvents, setPeriodAttendanceEvents] = useState([])
   const [periodLoading, setPeriodLoading] = useState(false)
@@ -106,6 +114,8 @@ export default function AttendancePage({
   const [holidayYear, setHolidayYear] = useState(today.slice(0, 4))
   const [employeeSearch, setEmployeeSearch] = useState('')
   const [showSearchResults, setShowSearchResults] = useState(false)
+  const [clockingEmployeeId, setClockingEmployeeId] = useState('')
+  const [clockStatus, setClockStatus] = useState('')
 
   const clockedInCount = clockedInIds.length
   const sortedEmployees = useMemo(
@@ -235,6 +245,7 @@ export default function AttendancePage({
           id: employee.id,
           name: employee.name,
           role: getRoleLabel(employee.role),
+          roleValue: employee.role,
           clockInAt: dayClockTimes?.clockInAt ?? null,
           clockOutAt: dayClockTimes?.clockOutAt ?? null,
           clockOutIsAuto: dayClockTimes?.clockOutIsAuto ?? false,
@@ -275,6 +286,7 @@ export default function AttendancePage({
         id: employee.id,
         name: employee.name,
         role: getRoleLabel(employee.role),
+        roleValue: employee.role,
         clockedIn: clockedInIds.includes(employee.id),
         daysWorked: countDaysWorkedFromAttendance(
           periodAttendanceEvents,
@@ -318,6 +330,26 @@ export default function AttendancePage({
     periodAttendanceEvents,
     getRoleLabel,
   ])
+
+  const registerRoleChoices = useMemo(() => {
+    const present = new Set(employees.map((employee) => employee.role).filter(Boolean))
+    if (registerRoleFilter !== 'all') {
+      present.add(registerRoleFilter)
+    }
+    const known = roleOptions.filter((option) => present.has(option.value))
+    const extra = [...present]
+      .filter((value) => !roleOptions.some((option) => option.value === value))
+      .map((value) => ({ value, label: getRoleLabel(value) }))
+    return [...known, ...extra].sort((a, b) => a.label.localeCompare(b.label))
+  }, [employees, roleOptions, registerRoleFilter, getRoleLabel])
+
+  const visibleRegisterRows =
+    registerRoleFilter === 'all'
+      ? registerRows
+      : registerRows.filter((row) => row.roleValue === registerRoleFilter)
+  const selectedRoleLabel =
+    registerRoleChoices.find((option) => option.value === registerRoleFilter)?.label ??
+    getRoleLabel(registerRoleFilter)
 
   const holidaysForYear = useMemo(
     () =>
@@ -543,6 +575,26 @@ export default function AttendancePage({
     setHolidayYear(holidayDate.slice(0, 4))
   }
 
+  async function handleClock(employeeId, eventType) {
+    if (!canClockStaff || !onClockEmployee) {
+      return
+    }
+    setClockingEmployeeId(employeeId)
+    setClockStatus('')
+    try {
+      const result = await onClockEmployee(employeeId, eventType)
+      setClockStatus(result?.message ?? '')
+      if (result?.ok) {
+        await loadPeriodAttendance()
+      }
+    } finally {
+      setClockingEmployeeId('')
+    }
+  }
+
+  const registerColumnCount =
+    (isDayMode ? 6 : registerFilterMode === 'contract-term' ? 12 : 11) + (canClockStaff ? 1 : 0)
+
   const sickLeaveHeader =
     registerFilterMode === 'contract-term'
       ? `Sick leave (max ${formatLeaveDays(SICK_LEAVE_DAYS_PER_YEAR)} p.a., pro-rata)`
@@ -716,6 +768,21 @@ export default function AttendancePage({
               </label>
             </>
           )}
+          <label>
+            Role
+            <select
+              value={registerRoleFilter}
+              aria-label="Filter register by role"
+              onChange={(event) => setRegisterRoleFilter(event.target.value)}
+            >
+              <option value="all">All roles</option>
+              {registerRoleChoices.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             type="button"
             onClick={handleRefresh}
@@ -740,6 +807,18 @@ export default function AttendancePage({
             Leave columns summarise days taken within the date range above.
           </p>
         )}
+        <p className="inline-hint">
+          {registerRoleFilter === 'all'
+            ? 'Choose a role to show one group, for example harvesters.'
+            : `Showing ${selectedRoleLabel} only.`}
+          {employees.some((employee) => !readOnly && canEditEmployeeRole(employee))
+            ? ' The role on each row can be changed when you have permission for that employee.'
+            : ''}
+          {canClockStaff
+            ? ' Use Clock in or Clock out on a row. These times are recorded in Kenya time until the biometric machine is installed.'
+            : ''}
+        </p>
+        {clockStatus ? <p className="inline-hint">{clockStatus}</p> : null}
         {periodLoading ? (
           <p className="inline-hint">Loading attendance for the selected period…</p>
         ) : null}
@@ -797,16 +876,43 @@ export default function AttendancePage({
                     ) : null}
                   </>
                 )}
+                {canClockStaff ? <th>Clock</th> : null}
               </tr>
             </thead>
             <tbody>
-              {registerRows.map((row) => (
+              {visibleRegisterRows.map((row) => {
+                const employee = employees.find((item) => item.id === row.id)
+                const canEditRole = Boolean(
+                  employee && !readOnly && canEditEmployeeRole(employee),
+                )
+                return (
                 <tr key={row.id}>
                   <td>
                     <code>{row.id}</code>
                   </td>
                   <td>{row.name}</td>
-                  <td>{row.role}</td>
+                  <td>
+                    {canEditRole ? (
+                      <select
+                        className="table-role-select"
+                        aria-label={`Role for ${row.name}`}
+                        value={row.roleValue ?? ''}
+                        onChange={(event) => onUpdateEmployeeRole?.(row.id, event.target.value)}
+                      >
+                        {roleOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                        {row.roleValue &&
+                        !roleOptions.some((option) => option.value === row.roleValue) ? (
+                          <option value={row.roleValue}>{row.role}</option>
+                        ) : null}
+                      </select>
+                    ) : (
+                      row.role
+                    )}
+                  </td>
                   {isDayMode ? (
                     <>
                       <td>{formatKenyaTime(row.clockInAt)}</td>
@@ -857,12 +963,36 @@ export default function AttendancePage({
                       ) : null}
                     </>
                   )}
+                  {canClockStaff ? (
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={clockingEmployeeId === row.id}
+                        onClick={() =>
+                          handleClock(
+                            row.id,
+                            clockedInIds.includes(row.id) ? 'clock_out' : 'clock_in',
+                          )
+                        }
+                      >
+                        {clockingEmployeeId === row.id
+                          ? 'Saving…'
+                          : clockedInIds.includes(row.id)
+                            ? 'Clock out'
+                            : 'Clock in'}
+                      </button>
+                    </td>
+                  ) : null}
                 </tr>
-              ))}
-              {registerRows.length === 0 && (
+                )
+              })}
+              {visibleRegisterRows.length === 0 && (
                 <tr>
-                  <td colSpan={isDayMode ? 6 : registerFilterMode === 'contract-term' ? 12 : 11}>
-                    No employees found.
+                  <td colSpan={registerColumnCount}>
+                    {registerRoleFilter === 'all'
+                      ? 'No employees found.'
+                      : `No ${selectedRoleLabel} employees found.`}
                   </td>
                 </tr>
               )}

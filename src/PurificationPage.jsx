@@ -482,7 +482,7 @@ export default function PurificationPage({
         {receiptStatus ? <div className="placeholder">{receiptStatus}</div> : null}
         </>
         ) : (
-          <p>Only Admin, Production Manager, or Reactor Supervisor can receive stock.</p>
+          <p>You do not have permission to receive purification stock.</p>
         )}
         <div className="table-wrap">
           <table>
@@ -532,7 +532,7 @@ export default function PurificationPage({
         isOpen={showEntry}
         onToggle={() => setShowEntry((prev) => !prev)}
         canExpand={canManage}
-        deniedMessage="Only Admin, Production Manager, or Reactor Supervisor can record purification runs."
+        deniedMessage="You do not have permission to record purification runs."
       >
         <form className="form-grid" onSubmit={handleSubmit}>
           <label>

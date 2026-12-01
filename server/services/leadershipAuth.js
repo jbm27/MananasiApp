@@ -12,7 +12,7 @@ function compareEmployeesByName(a, b) {
   })
 }
 
-const leadershipTeamEmployeeIds = new Set(['0001', '0008', '0013', '0003', '0012'])
+const leadershipTeamEmployeeIds = new Set(['0001', '0008', '0013', '0003', '0012', '0015'])
 
 export function buildLoginUsername(displayName) {
   return String(displayName ?? '')

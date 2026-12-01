@@ -165,6 +165,7 @@ import {
   fetchAppState,
   fetchLeadershipAccounts,
   leadershipLogin,
+  postAttendanceEvent,
   setLeadershipPassword,
 } from './api/client.js'
 
@@ -293,6 +294,7 @@ const DATA_ENTRY_PERMISSION_IDS = [
   'employee-edit',
   'procurement-entry',
   'procurement-approval-limits',
+  'attendance-clock',
 ]
 
 const DATA_ENTRY_PERMISSION_LABELS = {
@@ -317,6 +319,7 @@ const DATA_ENTRY_PERMISSION_LABELS = {
   'employee-edit': 'Edit employee personal and employment details',
   'procurement-entry': 'Create and manage purchase orders and suppliers',
   'procurement-approval-limits': 'Set purchase order approval limits for sign-in employees',
+  'attendance-clock': 'Clock employees in and out',
 }
 
 /** Policy defaults from organisation roles; James (0014) receives these separately. */
@@ -324,6 +327,9 @@ const RESTRICTED_DATA_ENTRY_PERMISSIONS = ['stock-delete', 'invoice-edit-finaliz
 const DEFAULT_EXCLUSIVE_DATA_ENTRY_PERMISSIONS_BY_EMPLOYEE_ID = {
   '0014': ['stock-delete', 'invoice-edit-finalized'],
   '0001': ['employee-edit'],
+  // Joseph Odhiambo Abong records purification and carding and clocks the floor team.
+  // His role stays decortication supervisor on a regular salary.
+  '0015': ['purification-entry', 'carding-entry', 'attendance-clock'],
 }
 const DEFAULT_PAGE_ACCESS_BY_EMPLOYEE_ID = {
   '0001': ['dashboard', 'employees', 'attendance', 'payroll'],
@@ -354,6 +360,7 @@ const DEFAULT_PAGE_ACCESS_BY_EMPLOYEE_ID = {
   ],
   '0007': ['dashboard', 'harvesting', 'haulage', 'worker-transport'],
   '0012': ['dashboard', 'harvesting'],
+  '0015': ['dashboard', 'attendance', 'purification', 'carding'],
 }
 
 function readPagePermissionOverrides() {
@@ -2867,14 +2874,15 @@ function CollapsibleSection({
   )
 }
 
-/** Shown under Leadership & Administration regardless of app role (from staff roster). */
+/** People who can sign in. Includes the leadership roster plus Joseph (0015) at the factory. */
 const leadershipTeamEmployeeIds = new Set([
   '0001',
   '0008',
   '0013',
   '0003',
   '0012',
-]) // Naomi, Doreen, Cosmas, David, Francis
+  '0015',
+]) // Naomi, Doreen, Cosmas, David, Francis, Joseph Odhiambo Abong
 
 const AUTH_SESSION_KEY = 'mananasiAuthLeadershipUserId'
 
@@ -11660,6 +11668,35 @@ function App() {
     }
   }
 
+  async function handleClockEmployee(employeeId, eventType) {
+    if (!canMutateAppData(currentUser) || !currentUserDataEntryPermissions.has('attendance-clock')) {
+      return { ok: false, message: 'You do not have permission to clock employees in or out.' }
+    }
+    const employee = employees.find((item) => item.id === employeeId)
+    if (!employee) {
+      return { ok: false, message: 'Employee could not be found.' }
+    }
+    if (eventType !== 'clock_in' && eventType !== 'clock_out') {
+      return { ok: false, message: 'Choose clock in or clock out.' }
+    }
+    try {
+      const result = await postAttendanceEvent({
+        employeeId,
+        eventType,
+        occurredAt: new Date().toISOString(),
+        deviceId: 'manual',
+        sourceEventId: `manual-${employeeId}-${eventType}-${Date.now()}`,
+      })
+      if (Array.isArray(result?.clockedInIds)) {
+        setClockedInIds(result.clockedInIds)
+      }
+      const action = eventType === 'clock_in' ? 'clocked in' : 'clocked out'
+      return { ok: true, message: `${employee.name} ${action}.` }
+    } catch (error) {
+      return { ok: false, message: error.message || 'Could not record the clock event.' }
+    }
+  }
+
   function handleAddLeaveRecord(input) {
     setLeaveRecords((prev) => [
       ...prev,
@@ -13152,6 +13189,13 @@ function App() {
                 readOnly={readOnlyMode}
                 canAddEmployee={currentUserDataEntryPermissions.has('employee-add')}
                 canOpenEmployeeRecord={allowedPages.has('employees')}
+                roleOptions={employeeRoleOptions}
+                onUpdateEmployeeRole={handleUpdateEmployeeRole}
+                canEditEmployeeRole={(employee) =>
+                  canEditEmployeeRoleForEmployee(currentUserDataEntryPermissions, employee)
+                }
+                canClockStaff={currentUserDataEntryPermissions.has('attendance-clock')}
+                onClockEmployee={handleClockEmployee}
               />
             }
           />
