@@ -1,5 +1,5 @@
 import { getPool } from '../db.js'
-import { getAppState, saveAppState } from '../stateStore.js'
+import { getAppState, replaceClockedInIds } from '../stateStore.js'
 import { recordAttendanceEvent } from './attendanceService.js'
 
 /** Must match AUTO_CLOCK_OUT_HOURS in src/attendanceProcessing.js */
@@ -80,14 +80,8 @@ export async function syncClockedInIdsToAppState(referenceNow = new Date()) {
   const unchanged =
     previous.length === next.length && previous.every((id, index) => id === next[index])
   if (!unchanged) {
-    // Preserve app_state.updated_at so open clients can still save invoices/harvests.
-    await saveAppState(
-      {
-        ...data,
-        clockedInIds,
-      },
-      { bumpVersion: false },
-    )
+    // Patch only the clock list. Rewriting the whole document was reverting employee roles.
+    await replaceClockedInIds(clockedInIds)
   }
   return clockedInIds
 }

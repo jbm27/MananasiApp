@@ -116,6 +116,7 @@ export default function AttendancePage({
   const [showSearchResults, setShowSearchResults] = useState(false)
   const [clockingEmployeeId, setClockingEmployeeId] = useState('')
   const [clockStatus, setClockStatus] = useState('')
+  const [roleStatus, setRoleStatus] = useState('')
 
   const clockedInCount = clockedInIds.length
   const sortedEmployees = useMemo(
@@ -818,6 +819,7 @@ export default function AttendancePage({
             ? ' Use Clock in or Clock out on a row. These times are recorded in Kenya time until the biometric machine is installed.'
             : ''}
         </p>
+        {roleStatus ? <p className="inline-hint">{roleStatus}</p> : null}
         {clockStatus ? <p className="inline-hint">{clockStatus}</p> : null}
         {periodLoading ? (
           <p className="inline-hint">Loading attendance for the selected period…</p>
@@ -897,7 +899,23 @@ export default function AttendancePage({
                         className="table-role-select"
                         aria-label={`Role for ${row.name}`}
                         value={row.roleValue ?? ''}
-                        onChange={(event) => onUpdateEmployeeRole?.(row.id, event.target.value)}
+                        onChange={(event) => {
+                          const nextRole = event.target.value
+                          const result = onUpdateEmployeeRole?.(row.id, nextRole)
+                          if (!result?.message) {
+                            setRoleStatus('')
+                            return
+                          }
+                          const hiddenByFilter =
+                            result.ok &&
+                            registerRoleFilter !== 'all' &&
+                            nextRole !== registerRoleFilter
+                          setRoleStatus(
+                            hiddenByFilter
+                              ? `${result.message} Hidden while this role filter is on.`
+                              : result.message,
+                          )
+                        }}
                       >
                         {roleOptions.map((option) => (
                           <option key={option.value} value={option.value}>

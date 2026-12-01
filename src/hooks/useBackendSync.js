@@ -19,6 +19,7 @@ export function useBackendSync() {
   const persistGenerationRef = useRef(0)
   const inFlightRef = useRef(false)
   const pendingSnapshotRef = useRef(null)
+  const immediatePersistRef = useRef(false)
 
   useEffect(() => {
     let cancelled = false
@@ -115,13 +116,18 @@ export function useBackendSync() {
   }, [pushSnapshot])
 
   const persist = useCallback(
-    (snapshot) => {
+    (snapshot, { delay = 900 } = {}) => {
+      if (delay === 0) {
+        immediatePersistRef.current = true
+      }
+      const wait = immediatePersistRef.current ? 0 : delay
       persistGenerationRef.current += 1
       pendingSnapshotRef.current = snapshot
       clearTimeout(saveTimerRef.current)
       saveTimerRef.current = setTimeout(() => {
+        immediatePersistRef.current = false
         flushPersist()
-      }, 900)
+      }, wait)
     },
     [flushPersist],
   )

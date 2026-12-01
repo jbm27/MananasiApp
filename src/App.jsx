@@ -10692,6 +10692,7 @@ function App() {
   const { ready, initialData, loadStatus, persist, syncError, syncing, lastSavedAt } =
     useBackendSync()
   const hydratedRef = useRef(false)
+  const persistDelayRef = useRef(900)
   const today = new Date().toISOString().slice(0, 10)
   const [employees, setEmployees] = useState(() => [...mananasiStaffEmployees])
   const [customers, setCustomers] = useState([])
@@ -10908,7 +10909,9 @@ function App() {
     if (!ready || !hydratedRef.current) {
       return
     }
-    persist(persistedSnapshot)
+    const delay = persistDelayRef.current
+    persistDelayRef.current = 900
+    persist(persistedSnapshot, { delay })
   }, [persistedSnapshot, ready, persist])
 
   useEffect(() => {
@@ -11107,7 +11110,7 @@ function App() {
   function handleUpdateEmployeeRole(employeeId, role) {
     const employee = employees.find((item) => item.id === employeeId)
     if (!employee) {
-      return
+      return { ok: false, message: 'Employee could not be found.' }
     }
     const permissions = currentUser
       ? getEffectiveDataEntryPermissions(
@@ -11117,11 +11120,12 @@ function App() {
         )
       : new Set()
     if (!canEditEmployeeRoleForEmployee(permissions, employee)) {
-      return
+      return { ok: false, message: 'You do not have permission to change this role.' }
     }
     if (employee.role === role) {
-      return
+      return { ok: true, message: '' }
     }
+    persistDelayRef.current = 0
     setEmployees((prev) =>
       prev.map((item) => {
         if (item.id !== employeeId) {
@@ -11139,6 +11143,7 @@ function App() {
         return next
       }),
     )
+    return { ok: true, message: `${employee.name} is now ${getEmployeeRoleLabel(role)}.` }
   }
 
   function handleUpdateDailyWageRate(rateKey, amountKes) {

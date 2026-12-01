@@ -1,4 +1,4 @@
-import { getAppState, saveAppState } from '../stateStore.js'
+import { getAppState, stripLeaderPasswordHashes } from '../stateStore.js'
 import { getPool } from '../db.js'
 
 const PASSWORDS_STATE_ID = 'leadership-passwords'
@@ -35,9 +35,8 @@ export async function migrateLeadershipPasswordsFromMainState() {
   const merged = { ...legacy, ...existing }
   await writePasswordRow(merged)
 
-  const { leaderPasswordHashes: _removed, ...rest } = main.data
-  // Migration-only write: do not invalidate concurrent client business-data versions.
-  await saveAppState(rest, { bumpVersion: false })
+  // Drop the legacy field in place. A full-document write could put older employee roles back.
+  await stripLeaderPasswordHashes()
 }
 
 export async function getLeadershipPasswordHashes() {

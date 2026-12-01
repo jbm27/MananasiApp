@@ -46,6 +46,45 @@ function recordKey(item) {
   return id == null ? null : String(id)
 }
 
+function storedRoleHistory(employee) {
+  return Array.isArray(employee?.roleHistory) ? employee.roleHistory : []
+}
+
+function roleHistoryStamp(employee) {
+  let stamp = null
+  for (const entry of storedRoleHistory(employee)) {
+    if (!entry?.updatedAt) {
+      continue
+    }
+    const value = String(entry.updatedAt)
+    if (!stamp || value > stamp) {
+      stamp = value
+    }
+  }
+  return stamp
+}
+
+/**
+ * A stale open tab sends the employee list it loaded earlier. Keep a role that was
+ * saved later than that copy. An intentional change writes a newer roleHistory stamp.
+ */
+export function mergeEmployeeRecords(currentItem, incomingItem) {
+  const current = currentItem ?? {}
+  const incoming = incomingItem ?? {}
+  const merged = { ...current, ...incoming }
+  const currentStamp = roleHistoryStamp(current)
+  const incomingStamp = roleHistoryStamp(incoming)
+  const keepCurrentRole = Boolean(currentStamp) && (!incomingStamp || incomingStamp < currentStamp)
+  if (keepCurrentRole) {
+    merged.role = current.role
+    merged.roleHistory = current.roleHistory
+    if ('position' in current) {
+      merged.position = current.position
+    }
+  }
+  return merged
+}
+
 /**
  * Union merge by id: keep every record present on either side.
  * Incoming wins when the same id exists on both (updates).
@@ -176,6 +215,8 @@ export function mergeIncomingAppState(currentData, incomingData) {
         recordKey,
         (currentItem, incomingItem) => ({ ...(currentItem ?? {}), ...(incomingItem ?? {}) }),
       )
+    } else if (key === 'employees') {
+      merged[key] = mergeRecordsById(current[key], incoming[key], recordKey, mergeEmployeeRecords)
     } else {
       merged[key] = mergeRecordsById(current[key], incoming[key])
     }

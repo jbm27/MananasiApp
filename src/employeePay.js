@@ -227,10 +227,11 @@ export function appendEmployeeRoleHistory(employee, role, effectiveDate = toKeny
   const history = getEmployeeRoleHistory(employee)
   const nextHistory = [...history]
   const last = nextHistory[nextHistory.length - 1]
+  const entry = { effectiveDate, role, updatedAt: new Date().toISOString() }
   if (last?.effectiveDate === effectiveDate) {
-    nextHistory[nextHistory.length - 1] = { effectiveDate, role }
+    nextHistory[nextHistory.length - 1] = entry
   } else {
-    nextHistory.push({ effectiveDate, role })
+    nextHistory.push(entry)
   }
   return nextHistory
 }

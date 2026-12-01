@@ -152,6 +152,36 @@ export async function saveAppStateWithGuard(
   }
 }
 
+/**
+ * Replace clockedInIds without rewriting the rest of app state.
+ * A full-document write here was putting older employee roles back after a register edit.
+ * updated_at is left unchanged so an open tab can still save business data.
+ */
+export async function replaceClockedInIds(clockedInIds) {
+  const payload = JSON.stringify(Array.isArray(clockedInIds) ? clockedInIds : [])
+  await getPool().query(
+    `INSERT INTO app_state (id, data, updated_at)
+     VALUES ($1, jsonb_build_object('clockedInIds', $2::jsonb), NOW())
+     ON CONFLICT (id)
+     DO UPDATE SET data = jsonb_set(
+       COALESCE(app_state.data, '{}'::jsonb),
+       '{clockedInIds}',
+       EXCLUDED.data->'clockedInIds',
+       true
+     )`,
+    [STATE_ID, payload],
+  )
+}
+
+export async function stripLeaderPasswordHashes() {
+  await getPool().query(
+    `UPDATE app_state
+     SET data = data - 'leaderPasswordHashes'
+     WHERE id = $1 AND data ? 'leaderPasswordHashes'`,
+    [STATE_ID],
+  )
+}
+
 export async function applyClockEvent({ employeeId, eventType }) {
   const current = await getAppState()
   const data = current?.data ?? {}
@@ -167,15 +197,6 @@ export async function applyClockEvent({ employeeId, eventType }) {
     }
   }
 
-  const nextData = {
-    ...data,
-    clockedInIds,
-  }
-  // Do not bump business-data version — otherwise open browser tabs fail every save
-  // after any scanner clock event.
-  await saveAppStateWithGuard(nextData, {
-    changeSource: 'attendance',
-    bumpVersion: false,
-  })
+  await replaceClockedInIds(clockedInIds)
   return clockedInIds
 }
