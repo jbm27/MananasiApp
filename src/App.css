@@ -621,6 +621,10 @@ th {
   color: #fff;
 }
 
+.document-view-anchor {
+  scroll-margin-top: 4.5rem;
+}
+
 .employee-search-toolbar {
   display: flex;
   flex-wrap: wrap;

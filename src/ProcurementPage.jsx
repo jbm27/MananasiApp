@@ -256,6 +256,7 @@ export default function ProcurementPage({
   const [poRegisterOpen, setPoRegisterOpen] = useState(false)
   const [poRegisterDateFrom, setPoRegisterDateFrom] = useState('')
   const [poRegisterDateTo, setPoRegisterDateTo] = useState('')
+  const [poRegisterSearch, setPoRegisterSearch] = useState('')
   const [poGroupOpen, setPoGroupOpen] = useState({
     open: false,
     authorised: false,
@@ -341,19 +342,43 @@ export default function ProcurementPage({
   const filteredPurchaseOrders = useMemo(() => {
     const from = poRegisterDateFrom || null
     const to = poRegisterDateTo || null
+    const query = poRegisterSearch.trim().toLowerCase()
     return sortedPurchaseOrders.filter((po) => {
       if (!po?.orderDate) {
-        return !from && !to
+        if (from || to) {
+          return false
+        }
+      } else {
+        if (from && po.orderDate < from) {
+          return false
+        }
+        if (to && po.orderDate > to) {
+          return false
+        }
       }
-      if (from && po.orderDate < from) {
-        return false
+      if (!query) {
+        return true
       }
-      if (to && po.orderDate > to) {
-        return false
-      }
-      return true
+      const haystack = [
+        po.poNumber,
+        po.supplierName,
+        po.orderDate,
+        po.orderDate ? formatDisplayDate(po.orderDate) : '',
+        getPoStatusLabel(po.status),
+        po.generalNotes,
+        po.authorizedByName,
+        ...(po.items ?? []).flatMap((item) => [
+          item.description,
+          item.receiverEmployeeName,
+          getPoCostCategoryLabel(item.costCategory),
+        ]),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(query)
     })
-  }, [sortedPurchaseOrders, poRegisterDateFrom, poRegisterDateTo])
+  }, [sortedPurchaseOrders, poRegisterDateFrom, poRegisterDateTo, poRegisterSearch])
 
   const purchaseOrdersByStatus = useMemo(() => {
     const groups = {
@@ -1203,19 +1228,30 @@ export default function ProcurementPage({
             onChange={(event) => setPoRegisterDateTo(event.target.value)}
           />
         </label>
+        <label className="full-width">
+          Search
+          <input
+            type="search"
+            value={poRegisterSearch}
+            onChange={(event) => setPoRegisterSearch(event.target.value)}
+            placeholder="PO number, supplier, item, or status"
+            aria-label="Search purchase orders"
+          />
+        </label>
         <button
           type="button"
           onClick={() => {
             setPoRegisterDateFrom('')
             setPoRegisterDateTo('')
+            setPoRegisterSearch('')
           }}
         >
-          Clear dates
+          Clear filters
         </button>
       </div>
       <p className="inline-hint">
-        Filter by order date. Showing {filteredPurchaseOrders.length} of {purchaseOrders.length}{' '}
-        purchase order{purchaseOrders.length === 1 ? '' : 's'}.
+        Filter by order date or search the purchase order. Showing {filteredPurchaseOrders.length} of{' '}
+        {purchaseOrders.length} purchase order{purchaseOrders.length === 1 ? '' : 's'}.
       </p>
 
       {[
@@ -1226,7 +1262,11 @@ export default function ProcurementPage({
         <CollapsibleSection
           key={group.key}
           title={`${group.title} (${group.orders.length})`}
-          isOpen={poGroupOpen[group.key]}
+          isOpen={
+            poRegisterSearch.trim()
+              ? group.orders.length > 0
+              : poGroupOpen[group.key]
+          }
           onToggle={() =>
             setPoGroupOpen((prev) => ({
               ...prev,
@@ -1280,7 +1320,9 @@ export default function ProcurementPage({
                 ))}
                 {group.orders.length === 0 ? (
                   <tr>
-                    <td colSpan="6">No {group.title.toLowerCase()} purchase orders in this date range.</td>
+                    <td colSpan="6">
+                      No {group.title.toLowerCase()} purchase orders match this filter.
+                    </td>
                   </tr>
                 ) : null}
               </tbody>

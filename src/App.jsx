@@ -1462,15 +1462,41 @@ function InvoicingPage({
   const [formStatus, setFormStatus] = useState('')
   const [invoiceFormOpen, setInvoiceFormOpen] = useState(false)
   const [documentRegisterOpen, setDocumentRegisterOpen] = useState(false)
+  const [documentSearch, setDocumentSearch] = useState('')
+  const documentViewRef = useRef(null)
 
   const sortedDocuments = [...invoiceDocuments].sort((a, b) =>
     a.createdAt === b.createdAt
       ? String(b.documentNumber).localeCompare(String(a.documentNumber))
       : b.createdAt.localeCompare(a.createdAt),
   )
+  const documentQuery = documentSearch.trim().toLowerCase()
+  const registerDocuments = documentQuery
+    ? sortedDocuments.filter((doc) => {
+        const haystack = [
+          getCommercialDocumentTypeLabel(doc),
+          doc.documentNumber,
+          doc.invoiceDate,
+          doc.invoiceDate ? formatDisplayDate(doc.invoiceDate) : '',
+          doc.customerName,
+          doc.notes,
+          doc.hsCode,
+          doc.origin,
+          getInvoiceDocumentStatusLabel(doc, invoiceDocuments),
+          ...(doc.items ?? []).flatMap((item) => [item.product, item.description]),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        return haystack.includes(documentQuery)
+      })
+    : sortedDocuments
 
-  const selectedDocument =
-    sortedDocuments.find((item) => item.id === selectedDocumentId) ?? sortedDocuments[0] ?? null
+  const selectedDocument = documentQuery
+    ? (registerDocuments.find((item) => item.id === selectedDocumentId) ??
+      registerDocuments[0] ??
+      null)
+    : (sortedDocuments.find((item) => item.id === selectedDocumentId) ?? sortedDocuments[0] ?? null)
   const isEditingPackingList =
     Boolean(editingDocumentId) &&
     invoiceDocuments.find((item) => item.id === editingDocumentId)?.documentType === 'packing-list'
@@ -2558,73 +2584,28 @@ function InvoicingPage({
         isOpen={documentRegisterOpen}
         onToggle={() => setDocumentRegisterOpen((open) => !open)}
       >
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Type</th>
-              <th>Number</th>
-              <th>Date</th>
-              <th>Customer</th>
-              <th>Total</th>
-              <th>Status</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {sortedDocuments.map((doc) => (
-              <tr key={doc.id}>
-                <td>{getCommercialDocumentTypeLabel(doc)}</td>
-                <td>{doc.documentNumber}</td>
-                <td>{formatDisplayDate(doc.invoiceDate)}</td>
-                <td>{doc.customerName}</td>
-                <td>
-                  {doc.documentType === 'packing-list'
-                    ? `${(doc.totals?.netKg ?? computePackingListTotals(doc.items).netKg).toLocaleString()} kg net`
-                    : `${doc.currency} ${doc.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
-                </td>
-                <td>{getInvoiceDocumentStatusLabel(doc, invoiceDocuments)}</td>
-                <td>
-                  <button type="button" onClick={() => setSelectedDocumentId(doc.id)}>
-                    View
-                  </button>
-                  {documentIsEditable(doc) && !readOnly ? (
-                    <button type="button" onClick={() => startEditingDocument(doc)}>
-                      Edit
-                    </button>
-                  ) : null}
-                  {canFinalizeInvoiceDocument(doc) && !readOnly ? (
-                    <button type="button" onClick={() => handleFinalizeDocument(doc.id)}>
-                      Finalize
-                    </button>
-                  ) : null}
-                  {canFinalizePackingList(doc) && !readOnly ? (
-                    <button type="button" onClick={() => handleFinalizePackingList(doc.id)}>
-                      Finalize
-                    </button>
-                  ) : null}
-                  {doc.documentType === 'proforma' && doc.status !== 'converted' && !readOnly ? (
-                    <button type="button" onClick={() => handleConvertDocument(doc.id)}>
-                      Convert to Invoice
-                    </button>
-                  ) : null}
-                  {canConvertInvoiceToPackingList(doc, invoiceDocuments) && !readOnly ? (
-                    <button type="button" onClick={() => handleConvertToPackingList(doc.id)}>
-                      Convert to Packing List
-                    </button>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-            {sortedDocuments.length === 0 && (
-              <tr>
-                <td colSpan="7">No invoices yet. Create your first proforma invoice.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+      <div className="employee-search-toolbar">
+        <label className="employee-search-field">
+          Search documents
+          <input
+            type="search"
+            value={documentSearch}
+            onChange={(event) => setDocumentSearch(event.target.value)}
+            placeholder="Number, customer, product, or status"
+            aria-label="Search documents"
+          />
+        </label>
+        {documentSearch.trim() ? (
+          <button type="button" className="secondary-button" onClick={() => setDocumentSearch('')}>
+            Clear search
+          </button>
+        ) : null}
       </div>
-
+      <p className="inline-hint">
+        Showing {registerDocuments.length} of {sortedDocuments.length} document
+        {sortedDocuments.length === 1 ? '' : 's'}.
+      </p>
+      <div className="document-view-anchor" ref={documentViewRef}>
       {selectedDocument && (
         <>
           <div className="invoice-actions">
@@ -2853,6 +2834,79 @@ function InvoicingPage({
           )}
         </>
       )}
+      </div>
+
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th>Number</th>
+              <th>Date</th>
+              <th>Customer</th>
+              <th>Total</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {registerDocuments.map((doc) => (
+              <tr key={doc.id}>
+                <td>{getCommercialDocumentTypeLabel(doc)}</td>
+                <td>{doc.documentNumber}</td>
+                <td>{formatDisplayDate(doc.invoiceDate)}</td>
+                <td>{doc.customerName}</td>
+                <td>
+                  {doc.documentType === 'packing-list'
+                    ? `${(doc.totals?.netKg ?? computePackingListTotals(doc.items).netKg).toLocaleString()} kg net`
+                    : `${doc.currency} ${doc.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+                </td>
+                <td>{getInvoiceDocumentStatusLabel(doc, invoiceDocuments)}</td>
+                <td>
+                  <button type="button" onClick={() => { setSelectedDocumentId(doc.id); documentViewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>
+                    View
+                  </button>
+                  {documentIsEditable(doc) && !readOnly ? (
+                    <button type="button" onClick={() => startEditingDocument(doc)}>
+                      Edit
+                    </button>
+                  ) : null}
+                  {canFinalizeInvoiceDocument(doc) && !readOnly ? (
+                    <button type="button" onClick={() => handleFinalizeDocument(doc.id)}>
+                      Finalize
+                    </button>
+                  ) : null}
+                  {canFinalizePackingList(doc) && !readOnly ? (
+                    <button type="button" onClick={() => handleFinalizePackingList(doc.id)}>
+                      Finalize
+                    </button>
+                  ) : null}
+                  {doc.documentType === 'proforma' && doc.status !== 'converted' && !readOnly ? (
+                    <button type="button" onClick={() => handleConvertDocument(doc.id)}>
+                      Convert to Invoice
+                    </button>
+                  ) : null}
+                  {canConvertInvoiceToPackingList(doc, invoiceDocuments) && !readOnly ? (
+                    <button type="button" onClick={() => handleConvertToPackingList(doc.id)}>
+                      Convert to Packing List
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+            {registerDocuments.length === 0 && (
+              <tr>
+                <td colSpan="7">
+                  {sortedDocuments.length === 0
+                    ? 'No invoices yet. Create your first proforma invoice.'
+                    : 'No documents match this search.'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
       </CollapsibleSection>
     </section>
   )
