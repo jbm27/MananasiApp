@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { usePageSection } from './pageSection.js'
 import { compareEmployeesByName } from './employeeFields.js'
 import CollapsibleSection from './CollapsibleSection.jsx'
 import {
@@ -91,6 +92,7 @@ export default function PurificationPage({
   canClockStaff = false,
   onClockEmployee,
 }) {
+  const { openSection } = usePageSection()
   const canManage = currentUserDataEntryPermissions.has('purification-entry')
   const [showReceipts, setShowReceipts] = useState(false)
   const [showEntry, setShowEntry] = useState(false)
@@ -308,6 +310,7 @@ export default function PurificationPage({
     })
     setStatus('')
     setShowEntry(true)
+    openSection('create-run')
   }
 
   function cancelEditing() {
@@ -340,6 +343,7 @@ export default function PurificationPage({
     setEditingId('')
     setForm({ ...EMPTY_FORM, date: form.date, shiftNumber: form.shiftNumber })
     setShowRuns(true)
+    openSection('runs')
   }
 
   function handleDelete(run) {
@@ -375,6 +379,7 @@ export default function PurificationPage({
     setOutputWeighedDate(run.outputWeighedDate || dateTo)
     setOutputStatus('')
     setShowOutput(true)
+    openSection('dried-output')
   }
 
   function handleRecordOutput(event) {
@@ -394,6 +399,7 @@ export default function PurificationPage({
     }
     resetOutputForm(result.message)
     setShowRuns(true)
+    openSection('runs')
   }
 
   function handleClearOutput(run) {
@@ -496,6 +502,7 @@ export default function PurificationPage({
       </div>
 
       <CollapsibleSection
+        sectionId="stock-received"
         title="Stock received"
         isOpen={showReceipts}
         onToggle={() => setShowReceipts((prev) => !prev)}
@@ -618,6 +625,7 @@ export default function PurificationPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="create-run"
         title={editingId ? 'Edit Run' : 'Create Run'}
         isOpen={showEntry}
         onToggle={() => setShowEntry((prev) => !prev)}
@@ -756,6 +764,7 @@ export default function PurificationPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="dried-output"
         title={outputRun && Number(outputRun.outputKg) > 0 ? 'Edit Dried Output' : 'Record Dried Output'}
         isOpen={showOutput}
         onToggle={() => setShowOutput((prev) => !prev)}
@@ -835,7 +844,7 @@ export default function PurificationPage({
         {outputStatus ? <div className="placeholder">{outputStatus}</div> : null}
       </CollapsibleSection>
 
-      <CollapsibleSection title="Runs" isOpen={showRuns} onToggle={() => setShowRuns((prev) => !prev)}>
+      <CollapsibleSection sectionId="runs" title="Runs" isOpen={showRuns} onToggle={() => setShowRuns((prev) => !prev)}>
         <div className="table-wrap">
           <table>
             <thead>
@@ -900,6 +909,7 @@ export default function PurificationPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="attendance"
         title="Attendance"
         isOpen={showAttendance}
         onToggle={() => setShowAttendance((prev) => !prev)}
@@ -948,6 +958,7 @@ export default function PurificationPage({
 
       {canClockStaff ? (
         <CollapsibleSection
+          sectionId="clock"
           title="Clock the reactor team"
           isOpen={showTeamClock}
           onToggle={() => setShowTeamClock((prev) => !prev)}

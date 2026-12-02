@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Link,
-  NavLink,
   Navigate,
   Route,
   Routes,
@@ -169,6 +168,9 @@ import {
   normalizeSilageDryMatterPercent,
 } from './silageCodes.js'
 
+import AppNav from './AppNav.jsx'
+import { usePageSection, useSectionFrame } from './pageSection.js'
+import { PageSectionProvider } from './pageSection.jsx'
 import { useBackendSync } from './hooks/useBackendSync.js'
 import {
   changeLeadershipPassword,
@@ -1296,6 +1298,7 @@ function CustomersPage({ customers, onAddCustomer, readOnly = false }) {
         <p className="inline-hint">Director view: customer records are read-only.</p>
       ) : (
       <CollapsibleSection
+        sectionId="add"
         title="Add Customer"
         isOpen={customerFormOpen}
         onToggle={() => setCustomerFormOpen((open) => !open)}
@@ -1422,6 +1425,7 @@ function InvoicingPage({
   readOnly = false,
   canEditFinalizedInvoices = false,
 }) {
+  const { openSection } = usePageSection()
   const [documentType, setDocumentType] = useState('proforma')
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10))
   const [origin, setOrigin] = useState('Kenya')
@@ -1686,6 +1690,7 @@ function InvoicingPage({
       setFormStatus(`Editing packing list ${document.documentNumber}.`)
       setSelectedDocumentId(document.id)
       setInvoiceFormOpen(true)
+      openSection('packing-list')
       return
     }
     const matchedCustomer =
@@ -1705,6 +1710,7 @@ function InvoicingPage({
     setFormStatus(`Editing ${document.documentType === 'proforma' ? 'proforma' : 'invoice'} ${document.documentNumber}.`)
     setSelectedDocumentId(document.id)
     setInvoiceFormOpen(true)
+    openSection('create-document')
   }
 
   function buildDocumentInput() {
@@ -2107,6 +2113,7 @@ function InvoicingPage({
 
       {readOnly ? null : isEditingPackingList ? (
       <CollapsibleSection
+        sectionId="packing-list"
         title="Edit Packing List"
         isOpen={invoiceFormOpen}
         onToggle={() => setInvoiceFormOpen((open) => !open)}
@@ -2222,6 +2229,7 @@ function InvoicingPage({
       </CollapsibleSection>
       ) : (
       <CollapsibleSection
+        sectionId="create-document"
         title={editingDocumentId ? 'Edit Document' : 'Create Document'}
         isOpen={invoiceFormOpen}
         onToggle={() => setInvoiceFormOpen((open) => !open)}
@@ -2544,6 +2552,7 @@ function InvoicingPage({
       )}
 
       <CollapsibleSection
+        sectionId="register"
         title="Document register"
         isOpen={documentRegisterOpen}
         onToggle={() => setDocumentRegisterOpen((open) => !open)}
@@ -2849,6 +2858,7 @@ function InvoicingPage({
 }
 
 function CollapsibleSection({
+  sectionId,
   title,
   isOpen,
   onToggle,
@@ -2856,6 +2866,22 @@ function CollapsibleSection({
   canExpand = true,
   deniedMessage = 'You do not have permission to expand this section.',
 }) {
+  const frame = useSectionFrame(sectionId)
+  if (frame === 'hidden') {
+    return null
+  }
+  if (frame === 'page') {
+    return (
+      <section className="panel-section">
+        <h3>{title}</h3>
+        {!canExpand ? (
+          <div className="section-denied">{deniedMessage}</div>
+        ) : (
+          <div className="section-content">{children}</div>
+        )}
+      </section>
+    )
+  }
   return (
     <section className="collapsible-section">
       <button
@@ -5153,6 +5179,7 @@ function HarvestingPage({
       </div>
 
       <CollapsibleSection
+        sectionId="batch"
         title="Batch Assignment"
         isOpen={showBatchAssignment}
         onToggle={() => setShowBatchAssignment((prev) => !prev)}
@@ -5189,6 +5216,7 @@ function HarvestingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="compensation"
         title="Compensation Settings"
         isOpen={showCompensationSettings}
         onToggle={() => setShowCompensationSettings((prev) => !prev)}
@@ -5213,6 +5241,7 @@ function HarvestingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="supervisors"
         title="Harvesting Supervisors"
         isOpen={showSupervisors}
         onToggle={() => setShowSupervisors((prev) => !prev)}
@@ -5253,6 +5282,7 @@ function HarvestingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="summary"
         title="Harvesting Summary"
         isOpen={showHarvestingSummary}
         onToggle={() => setShowHarvestingSummary((prev) => !prev)}
@@ -5318,6 +5348,7 @@ function HarvestingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="harvesters"
         title="Harvesters"
         isOpen={showHarvesters}
         onToggle={() => setShowHarvesters((prev) => !prev)}
@@ -5502,6 +5533,7 @@ function DecorticationPage({
   onSelectedBatchFilterChange,
   availableBatches,
 }) {
+  const { openSection } = usePageSection()
   const [showAssignment, setShowAssignment] = useState(false)
   const [showProductionRecords, setShowProductionRecords] = useState(false)
   const [showMachineSummary, setShowMachineSummary] = useState(false)
@@ -5755,6 +5787,7 @@ function DecorticationPage({
         : 'Team assignment saved. It is now visible in Decortication Records.',
     )
     setShowProductionRecords(true)
+    openSection('records')
   }
 
   function handleDeleteRecord(record) {
@@ -5968,6 +6001,7 @@ function DecorticationPage({
       </div>
 
       <CollapsibleSection
+        sectionId="assign-team"
         title="Assign Team"
         isOpen={showAssignment}
         onToggle={() => setShowAssignment((prev) => !prev)}
@@ -6078,6 +6112,7 @@ function DecorticationPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="machine-summary"
         title="Machine Summary"
         isOpen={showMachineSummary}
         onToggle={() => setShowMachineSummary((prev) => !prev)}
@@ -6115,6 +6150,7 @@ function DecorticationPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="records"
         title="Decortication Records"
         isOpen={showProductionRecords}
         onToggle={() => setShowProductionRecords((prev) => !prev)}
@@ -6384,6 +6420,7 @@ function DecorticationPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="attendance"
         title="Employee Attendance Summary"
         isOpen={showAttendanceSummary}
         onToggle={() => setShowAttendanceSummary((prev) => !prev)}
@@ -6507,6 +6544,7 @@ function DryingPage({
   onSelectedBatchFilterChange,
   availableBatches,
 }) {
+  const { openSection } = usePageSection()
   const [showDryingEntry, setShowDryingEntry] = useState(false)
   const [showDryingRecords, setShowDryingRecords] = useState(false)
   const [showAttendanceSummary, setShowAttendanceSummary] = useState(false)
@@ -6680,6 +6718,7 @@ function DryingPage({
       `Editing drying record for ${formatDisplayDate(record.weighedDate)} (${record.machine}, shift ${record.shiftNumber}).`,
     )
     setShowDryingEntry(true)
+    openSection('record-output')
   }
 
   function handleBundleWeightKeyDown(event) {
@@ -6726,6 +6765,7 @@ function DryingPage({
         resetEntryForm()
       }
       setShowDryingEntry(true)
+      openSection('record-output')
     }
   }
 
@@ -6777,6 +6817,7 @@ function DryingPage({
       if (result.ok) {
         resetEntryForm()
         setShowDryingRecords(true)
+        openSection('records')
       }
       return
     }
@@ -6799,6 +6840,7 @@ function DryingPage({
     }
     resetEntryForm(result.message)
     setShowDryingRecords(true)
+    openSection('records')
   }
 
   return (
@@ -6864,6 +6906,7 @@ function DryingPage({
       </div>
 
       <CollapsibleSection
+        sectionId="record-output"
         title={editingRecordId ? 'Edit Drying Record' : 'Record Drying Output'}
         isOpen={showDryingEntry}
         onToggle={() => setShowDryingEntry((prev) => !prev)}
@@ -6964,6 +7007,7 @@ function DryingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="records"
         title="Drying Records"
         isOpen={showDryingRecords}
         onToggle={() => setShowDryingRecords((prev) => !prev)}
@@ -7029,6 +7073,7 @@ function DryingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="attendance"
         title="Employee Attendance Summary"
         isOpen={showAttendanceSummary}
         onToggle={() => setShowAttendanceSummary((prev) => !prev)}
@@ -7210,6 +7255,7 @@ function BrushingPage({
   onSelectedBatchFilterChange,
   availableBatches,
 }) {
+  const { openSection } = usePageSection()
   const [showStockMovementEntry, setShowStockMovementEntry] = useState(false)
   const [showDailyOutputEntry, setShowDailyOutputEntry] = useState(false)
   const [showDailySummary, setShowDailySummary] = useState(false)
@@ -7422,6 +7468,7 @@ function BrushingPage({
     setSelectedBrusherIds([])
     setEntryStatus('Brushing daily output saved and stock updated for BRS/TOW.')
     setShowDailySummary(true)
+    openSection('daily-summary')
   }
 
   return (
@@ -7495,6 +7542,7 @@ function BrushingPage({
       </div>
 
       <CollapsibleSection
+        sectionId="stock-movement"
         title="UBR Stock Movement"
         isOpen={showStockMovementEntry}
         onToggle={() => setShowStockMovementEntry((prev) => !prev)}
@@ -7584,6 +7632,7 @@ function BrushingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="daily-output"
         title="Record Daily Output"
         isOpen={showDailyOutputEntry}
         onToggle={() => setShowDailyOutputEntry((prev) => !prev)}
@@ -7678,6 +7727,7 @@ function BrushingPage({
       {entryStatus && <div className="placeholder">{entryStatus}</div>}
 
       <CollapsibleSection
+        sectionId="daily-summary"
         title="Daily Brushing Summary"
         isOpen={showDailySummary}
         onToggle={() => setShowDailySummary((prev) => !prev)}
@@ -7726,6 +7776,7 @@ function BrushingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="attendance"
         title="Employee Attendance Summary"
         isOpen={showAttendanceSummary}
         onToggle={() => setShowAttendanceSummary((prev) => !prev)}
@@ -8123,6 +8174,7 @@ function BalingPage({
       </div>
 
       <CollapsibleSection
+        sectionId="create"
         title="Create Bales"
         isOpen={showBaleEntry}
         onToggle={() => setShowBaleEntry((prev) => !prev)}
@@ -8194,6 +8246,7 @@ function BalingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="attendance"
         title="Employee Attendance Summary"
         isOpen={showAttendanceSummary}
         onToggle={() => setShowAttendanceSummary((prev) => !prev)}
@@ -8837,6 +8890,7 @@ function SilageProductionPage({
       </section>
 
       <CollapsibleSection
+        sectionId="create"
         title="Create Silage Stock"
         isOpen={showCreateStock}
         onToggle={() => setShowCreateStock((prev) => !prev)}
@@ -8932,6 +8986,7 @@ function SilageProductionPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="attendance"
         title="Silage Attendance Records"
         isOpen={showAttendanceRecords}
         onToggle={() => setShowAttendanceRecords((prev) => !prev)}
@@ -8998,6 +9053,8 @@ function StockPage({
   onSelectedBatchFilterChange,
   availableBatches,
 }) {
+  const { section: stockSection } = usePageSection()
+  const showStockOverview = !stockSection
   const [baleLabelRanges, setBaleLabelRanges] = useState({})
   const [baleLabelStatus, setBaleLabelStatus] = useState('')
   const [silageLabelDialog, setSilageLabelDialog] = useState(null)
@@ -9508,6 +9565,8 @@ function StockPage({
   return (
     <section className="panel">
       <h2>Stock</h2>
+      {showStockOverview ? (
+      <>
       <h3>Stock summary</h3>
       <div className="kpi-grid" aria-label="Stock summary">
         {STOCK_DASHBOARD_CATEGORIES.map((category) => (
@@ -9545,6 +9604,8 @@ function StockPage({
         what carding uses. The summary cards add every batch of the same cut length, so CUT40 is
         one total.
       </p>
+      </>
+      ) : null}
 
       <div className="form-grid">
         <label>
@@ -9584,6 +9645,7 @@ function StockPage({
 
       {canCreateStockRecords ? (
         <CollapsibleSection
+          sectionId="create"
           title="Create stock"
           isOpen={showCreateStock}
           onToggle={() => setShowCreateStock((open) => !open)}
@@ -9798,6 +9860,8 @@ function StockPage({
         </CollapsibleSection>
       ) : null}
 
+      {showStockOverview ? (
+      <>
       <div className="kpi-grid">
         <article className="card">
           <h3>Total Fibre Available</h3>
@@ -9896,8 +9960,11 @@ function StockPage({
         </table>
       </div>
       {baleLabelStatus ? <p className="inline-hint">{baleLabelStatus}</p> : null}
+      </>
+      ) : null}
 
       <CollapsibleSection
+        sectionId="movements"
         title="Stock movements"
         isOpen={showStockMovements}
         onToggle={() => setShowStockMovements((open) => !open)}
@@ -10404,6 +10471,7 @@ function HaulagePage({
       </div>
 
       <CollapsibleSection
+        sectionId="create-trip"
         title="Create Trip"
         isOpen={showCreateTrip}
         onToggle={() => setShowCreateTrip((prev) => !prev)}
@@ -10478,6 +10546,7 @@ function HaulagePage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="mileage"
         title="Daily Mileage Allocation (Manager)"
         isOpen={showMileage}
         onToggle={() => setShowMileage((prev) => !prev)}
@@ -10511,6 +10580,7 @@ function HaulagePage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="fuel"
         title="Fuel Entry (Manager)"
         isOpen={showFuelEntry}
         onToggle={() => setShowFuelEntry((prev) => !prev)}
@@ -10555,6 +10625,7 @@ function HaulagePage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="maintenance"
         title="Maintenance / Repair Entry (Manager)"
         isOpen={showMaintenanceEntry}
         onToggle={() => setShowMaintenanceEntry((prev) => !prev)}
@@ -10599,6 +10670,7 @@ function HaulagePage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="fuel-history"
         title="Fuel History"
         isOpen={showFuelHistory}
         onToggle={() => setShowFuelHistory((prev) => !prev)}
@@ -10628,6 +10700,7 @@ function HaulagePage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="maintenance-history"
         title="Maintenance History"
         isOpen={showMaintenanceHistory}
         onToggle={() => setShowMaintenanceHistory((prev) => !prev)}
@@ -10657,6 +10730,7 @@ function HaulagePage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="trips"
         title="Trip Records"
         isOpen={showTripRecords}
         onToggle={() => setShowTripRecords((prev) => !prev)}
@@ -13802,31 +13876,11 @@ function App() {
                   : 'Connected to server'}
           </p>
         </div>
-        <nav>
-          {allowedPages.has('dashboard') ? <NavLink to="/">Dashboard</NavLink> : null}
-          {allowedPages.has('attendance') ? <NavLink to="/attendance">Attendance</NavLink> : null}
-          {allowedPages.has('payroll') ? <NavLink to="/payroll">Payroll</NavLink> : null}
-          {isAppAdmin(currentUser) ? (
-            <NavLink to="/admin/sign-in-accounts">Sign-in accounts</NavLink>
-          ) : null}
-          {allowedPages.has('customers') ? <NavLink to="/customers">Customers</NavLink> : null}
-          {allowedPages.has('procurement') ? <NavLink to="/procurement">Procurement</NavLink> : null}
-          {allowedPages.has('stock') ? <NavLink to="/stock">Stock</NavLink> : null}
-          {allowedPages.has('harvesting') ? (
-            <NavLink to="/activities/harvesting">Harvesting</NavLink>
-          ) : null}
-          {currentUserDataEntryPermissions.has('harvesting-entry') ? (
-            <NavLink to="/activities/harvesting/entry">Record harvest weights</NavLink>
-          ) : null}
-          {activityModules
-            .filter((activity) => activity.id !== 'harvesting')
-            .filter((activity) => allowedPages.has(activity.id))
-            .map((activity) => (
-              <NavLink key={activity.id} to={`/activities/${activity.id}`}>
-                {activity.name}
-              </NavLink>
-            ))}
-        </nav>
+        <AppNav
+          allowedPages={allowedPages}
+          isAdmin={isAppAdmin(currentUser)}
+          dataEntryPermissions={currentUserDataEntryPermissions}
+        />
       </aside>
       <main className="content">
         {readOnlyMode ? (
@@ -13845,8 +13899,9 @@ function App() {
           />
           <Route path="/employees" element={<Navigate to="/attendance" replace />} />
           <Route
-            path="/attendance"
+            path="/attendance/:section?"
             element={
+              <PageSectionProvider basePath="/attendance">
               <AttendancePage
                 employees={employees}
                 clockedInIds={clockedInIds}
@@ -13877,6 +13932,7 @@ function App() {
                 canClockStaff={currentUserDataEntryPermissions.has('attendance-clock')}
                 onClockEmployee={handleClockEmployee}
               />
+              </PageSectionProvider>
             }
           />
           <Route
@@ -13946,18 +14002,21 @@ function App() {
             }
           />
           <Route
-            path="/customers"
+            path="/customers/:section?"
             element={
+              <PageSectionProvider basePath="/customers">
               <CustomersPage
                 customers={customers}
                 onAddCustomer={handleAddCustomer}
                 readOnly={readOnlyMode}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/procurement"
+            path="/procurement/:section?"
             element={
+              <PageSectionProvider basePath="/procurement">
               <ProcurementPage
                 suppliers={suppliers}
                 purchaseOrders={purchaseOrders}
@@ -13977,11 +14036,13 @@ function App() {
                 onMarkPoItemReceived={handleMarkPoItemReceived}
                 onSetPoApprovalLimit={handleSetPoApprovalLimit}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/payroll"
+            path="/payroll/:section?"
             element={
+              <PageSectionProvider basePath="/payroll">
               <PayrollPage
                 currentUser={currentUser}
                 employees={employees}
@@ -13998,6 +14059,7 @@ function App() {
                 canEditDailyWageRates={currentUserDataEntryPermissions.has('employee-wage-rates')}
                 onUpdateDailyWageRate={handleUpdateDailyWageRate}
               />
+              </PageSectionProvider>
             }
           />
           <Route
@@ -14014,8 +14076,9 @@ function App() {
             }
           />
           <Route
-            path="/activities/harvesting"
+            path="/activities/harvesting/:section?"
             element={
+              <PageSectionProvider basePath="/activities/harvesting">
               <HarvestingPage
                 employees={employees}
                 currentUser={currentUser}
@@ -14032,11 +14095,13 @@ function App() {
                 activeBatchNumber={activeBatchNumber}
                 onSetActiveBatchNumber={setActiveBatchNumber}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/activities/haulage"
+            path="/activities/haulage/:section?"
             element={
+              <PageSectionProvider basePath="/activities/haulage">
               <HaulagePage
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
@@ -14059,11 +14124,13 @@ function App() {
                 onSelectedBatchFilterChange={setHaulageBatchFilter}
                 availableBatches={availableBatchNumbers}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/activities/decortication"
+            path="/activities/decortication/:section?"
             element={
+              <PageSectionProvider basePath="/activities/decortication">
               <DecorticationPage
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
@@ -14083,11 +14150,13 @@ function App() {
                 onSelectedBatchFilterChange={setDecorticationBatchFilter}
                 availableBatches={availableBatchNumbers}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/activities/drying"
+            path="/activities/drying/:section?"
             element={
+              <PageSectionProvider basePath="/activities/drying">
               <DryingPage
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
@@ -14108,11 +14177,13 @@ function App() {
                 onSelectedBatchFilterChange={setDryingBatchFilter}
                 availableBatches={availableBatchNumbers}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/activities/brushing"
+            path="/activities/brushing/:section?"
             element={
+              <PageSectionProvider basePath="/activities/brushing">
               <BrushingPage
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
@@ -14131,11 +14202,13 @@ function App() {
                 onSelectedBatchFilterChange={setBrushingBatchFilter}
                 availableBatches={availableBatchNumbers}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/activities/purification"
+            path="/activities/purification/:section?"
             element={
+              <PageSectionProvider basePath="/activities/purification">
               <PurificationPage
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
                 employees={employees}
@@ -14161,11 +14234,13 @@ function App() {
                 canClockStaff={currentUserDataEntryPermissions.has('attendance-clock')}
                 onClockEmployee={handleClockEmployee}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/activities/carding"
+            path="/activities/carding/:section?"
             element={
+              <PageSectionProvider basePath="/activities/carding">
               <CardingPage
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
                 employees={employees}
@@ -14190,11 +14265,13 @@ function App() {
                 canClockStaff={currentUserDataEntryPermissions.has('attendance-clock')}
                 onClockEmployee={handleClockEmployee}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/activities/baling"
+            path="/activities/baling/:section?"
             element={
+              <PageSectionProvider basePath="/activities/baling">
               <BalingPage
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
@@ -14213,11 +14290,13 @@ function App() {
                 onSelectedBatchFilterChange={setBalingBatchFilter}
                 availableBatches={availableBatchNumbers}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/activities/silage-production"
+            path="/activities/silage-production/:section?"
             element={
+              <PageSectionProvider basePath="/activities/silage-production">
               <SilageProductionPage
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
@@ -14234,11 +14313,13 @@ function App() {
                 onSelectedBatchFilterChange={setSilageBatchFilter}
                 availableBatches={availableBatchNumbers}
               />
+              </PageSectionProvider>
             }
           />
           <Route
-            path="/activities/invoicing"
+            path="/activities/invoicing/:section?"
             element={
+              <PageSectionProvider basePath="/activities/invoicing">
               <InvoicingPage
                 customers={customers}
                 invoiceDocuments={invoiceDocuments}
@@ -14253,6 +14334,7 @@ function App() {
                 readOnly={readOnlyMode}
                 canEditFinalizedInvoices={canEditFinalizedInvoices}
               />
+              </PageSectionProvider>
             }
           />
           <Route
@@ -14285,8 +14367,9 @@ function App() {
             />
             ))}
           <Route
-            path="/stock"
+            path="/stock/:section?"
             element={
+              <PageSectionProvider basePath="/stock">
               <StockPage
                 currentUser={currentUser}
                 employees={employees}
@@ -14315,6 +14398,7 @@ function App() {
                 onSelectedBatchFilterChange={setStockBatchFilter}
                 availableBatches={availableBatchNumbers}
               />
+              </PageSectionProvider>
             }
           />
           <Route

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { usePageSection } from './pageSection.js'
+import CollapsibleSection from './CollapsibleSection.jsx'
 import { fetchAttendanceEventsForPeriod } from './api/client.js'
 import {
   COMPASSIONATE_LEAVE_DAYS_PER_YEAR,
@@ -28,18 +30,6 @@ import { compareEmployeesByName, compareEmployeeWorkNumbers } from './employeeFi
 import { countDaysWorkedFromAttendance } from './payroll.js'
 import { formatKenyaTime, toKenyaDateString } from './kenyaTime.js'
 import { getEmployeeClockTimesForDay, calculateDayWorkedHours } from './attendanceProcessing.js'
-
-function CollapsibleSection({ title, isOpen, onToggle, children }) {
-  return (
-    <section className="collapsible-section">
-      <button type="button" className="section-toggle" onClick={onToggle}>
-        <span>{title}</span>
-        <span>{isOpen ? '▾' : '▸'}</span>
-      </button>
-      {isOpen && <div className="section-content">{children}</div>}
-    </section>
-  )
-}
 
 const NO_ROLE_OPTIONS = []
 
@@ -79,6 +69,7 @@ export default function AttendancePage({
   canClockStaff = false,
   onClockEmployee,
 }) {
+  const { section, openSection } = usePageSection()
   const today = toKenyaDateString(new Date())
   const [showRegister, setShowRegister] = useState(false)
   const [showRecordLeave, setShowRecordLeave] = useState(false)
@@ -444,6 +435,7 @@ export default function AttendancePage({
     setOutDate(record.date)
     setOutStatus('')
     setShowOverUnderTime(true)
+    openSection('overtime')
   }
 
   function handleRecordOverUnderTime(event) {
@@ -609,6 +601,7 @@ export default function AttendancePage({
         Under/overtime entries feed wages and salaries payroll automatically.
       </p>
 
+      {!section || section === 'register' ? (
       <div className="employee-search-toolbar">
         <label className="employee-search-field">
           Search register
@@ -619,6 +612,7 @@ export default function AttendancePage({
               setEmployeeSearch(event.target.value)
               if (event.target.value.trim()) {
                 setShowRegister(true)
+                openSection('register')
               }
             }}
             placeholder="Name, work no, phone, email, position, or role"
@@ -636,8 +630,10 @@ export default function AttendancePage({
           </Link>
         ) : null}
       </div>
+      ) : null}
 
       <CollapsibleSection
+        sectionId="register"
         title="Register"
         isOpen={showRegister}
         onToggle={() => setShowRegister((prev) => !prev)}
@@ -965,6 +961,7 @@ export default function AttendancePage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="leave"
         title="Record leave"
         isOpen={showRecordLeave}
         onToggle={() => setShowRecordLeave((prev) => !prev)}
@@ -1112,6 +1109,7 @@ export default function AttendancePage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="overtime"
         title="Record under/overtime"
         isOpen={showOverUnderTime}
         onToggle={() => setShowOverUnderTime((prev) => !prev)}
@@ -1281,6 +1279,7 @@ export default function AttendancePage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="holidays"
         title="Public holidays"
         isOpen={showPublicHolidays}
         onToggle={() => setShowPublicHolidays((prev) => !prev)}

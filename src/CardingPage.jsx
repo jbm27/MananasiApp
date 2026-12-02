@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { usePageSection } from './pageSection.js'
 import { compareEmployeesByName } from './employeeFields.js'
 import CollapsibleSection from './CollapsibleSection.jsx'
 import {
@@ -81,6 +82,7 @@ export default function CardingPage({
   canClockStaff = false,
   onClockEmployee,
 }) {
+  const { openSection } = usePageSection()
   const canManage = currentUserDataEntryPermissions.has('carding-entry')
   const [showCutting, setShowCutting] = useState(false)
   const [showShiftEntry, setShowShiftEntry] = useState(false)
@@ -296,6 +298,7 @@ export default function CardingPage({
     setAttendantIds([...(shift.attendantIds ?? [])])
     setStatus('')
     setShowShiftEntry(true)
+    openSection('start-shift')
   }
 
   function startEditingLine(shift, line) {
@@ -312,6 +315,7 @@ export default function CardingPage({
     )
     setStatus('')
     setShowLineEntry(true)
+    openSection('record-output')
   }
 
   function handleSaveCut(event) {
@@ -369,9 +373,12 @@ export default function CardingPage({
     if (!editingShiftId && result.shiftId) {
       setLineShiftId(result.shiftId)
       setShowLineEntry(true)
+      openSection('record-output')
+    } else {
+      setShowRegister(true)
+      openSection('shifts')
     }
     resetShiftForm()
-    setShowRegister(true)
   }
 
   function handleDeleteShift(shift) {
@@ -418,7 +425,9 @@ export default function CardingPage({
     setPrintableBales(result.bales ?? [])
     setStatus(result.message)
     resetLineForm()
+    setShowLineEntry(false)
     setShowRegister(true)
+    openSection('shifts')
   }
 
   function handlePrintBales(bales) {
@@ -532,6 +541,7 @@ export default function CardingPage({
       </div>
 
       <CollapsibleSection
+        sectionId="cut"
         title="Cut fibre"
         isOpen={showCutting}
         onToggle={() => setShowCutting((prev) => !prev)}
@@ -627,6 +637,7 @@ export default function CardingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="start-shift"
         title={editingShiftId ? 'Edit Shift' : 'Start Shift'}
         isOpen={showShiftEntry}
         onToggle={() => setShowShiftEntry((prev) => !prev)}
@@ -720,6 +731,7 @@ export default function CardingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="record-output"
         title={editingLineId ? 'Edit Output' : 'Record Output'}
         isOpen={showLineEntry}
         onToggle={() => setShowLineEntry((prev) => !prev)}
@@ -825,6 +837,7 @@ export default function CardingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="shifts"
         title="Shifts"
         isOpen={showRegister}
         onToggle={() => setShowRegister((prev) => !prev)}
@@ -927,6 +940,7 @@ export default function CardingPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="attendance"
         title="Attendance"
         isOpen={showAttendance}
         onToggle={() => setShowAttendance((prev) => !prev)}
@@ -983,6 +997,7 @@ export default function CardingPage({
 
       {canClockStaff ? (
         <CollapsibleSection
+          sectionId="clock"
           title="Clock the carding team"
           isOpen={showTeamClock}
           onToggle={() => setShowTeamClock((prev) => !prev)}

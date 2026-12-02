@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { usePageSection, useSectionFrame } from './pageSection.js'
 import { jsPDF } from 'jspdf'
 import { formatKenyaDateTime } from './kenyaTime.js'
 import {
@@ -29,7 +30,19 @@ import {
   getFiscalYearForDate,
 } from './payPeriods.js'
 
-function CollapsibleSection({ title, isOpen, onToggle, children }) {
+function CollapsibleSection({ sectionId, title, isOpen, onToggle, children }) {
+  const frame = useSectionFrame(sectionId)
+  if (frame === 'hidden') {
+    return null
+  }
+  if (frame === 'page') {
+    return (
+      <section className="panel-section">
+        <h3>{title}</h3>
+        <div className="section-content">{children}</div>
+      </section>
+    )
+  }
   return (
     <section className="collapsible-section">
       <button type="button" className="section-toggle" onClick={onToggle}>
@@ -237,6 +250,7 @@ export default function ProcurementPage({
   onMarkPoItemReceived,
   onSetPoApprovalLimit,
 }) {
+  const { openSection } = usePageSection()
   const [supplierFormOpen, setSupplierFormOpen] = useState(false)
   const [poFormOpen, setPoFormOpen] = useState(false)
   const [poRegisterOpen, setPoRegisterOpen] = useState(false)
@@ -438,6 +452,7 @@ export default function ProcurementPage({
     setSupplierCompanyRegistration(supplier.companyRegistration ?? '')
     setSupplierStatus(`Editing ${supplier.name} (${supplier.id}).`)
     setSupplierFormOpen(true)
+    openSection('add-supplier')
   }
 
   function buildSupplierInput() {
@@ -535,6 +550,7 @@ export default function ProcurementPage({
     )
     setSelectedPoId(po.id)
     setPoFormOpen(true)
+    openSection('create-po')
   }
 
   function buildPoInput() {
@@ -715,6 +731,7 @@ export default function ProcurementPage({
       {formStatus ? <div className="placeholder">{formStatus}</div> : null}
 
       <CollapsibleSection
+        sectionId="add-supplier"
         title={editingSupplierId ? 'Edit supplier' : 'Add supplier'}
         isOpen={supplierFormOpen}
         onToggle={() => setSupplierFormOpen((open) => !open)}
@@ -832,6 +849,7 @@ export default function ProcurementPage({
 
       {canSetApprovalLimits ? (
         <CollapsibleSection
+          sectionId="approval-limits"
           title="Purchase order approval limits"
           isOpen={limitsFormOpen}
           onToggle={() => setLimitsFormOpen((open) => !open)}
@@ -892,6 +910,7 @@ export default function ProcurementPage({
       ) : null}
 
       <CollapsibleSection
+        sectionId="create-po"
         title={editingPoId ? 'Edit purchase order' : 'Create purchase order'}
         isOpen={poFormOpen}
         onToggle={() => setPoFormOpen((open) => !open)}
@@ -1053,6 +1072,7 @@ export default function ProcurementPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="my-approvals"
         title={`My pending approvals (${myPendingApprovals.length})`}
         isOpen={myApprovalsOpen}
         onToggle={() => setMyApprovalsOpen((open) => !open)}
@@ -1075,6 +1095,7 @@ export default function ProcurementPage({
                     onClick={() => {
                       setSelectedPoId(po.id)
                       setPoRegisterOpen(true)
+                      openSection('register')
                     }}
                   >
                     {po.poNumber}
@@ -1160,6 +1181,7 @@ export default function ProcurementPage({
       </CollapsibleSection>
 
       <CollapsibleSection
+        sectionId="register"
         title="Purchase order register"
         isOpen={poRegisterOpen}
         onToggle={() => setPoRegisterOpen((open) => !open)}
@@ -1373,6 +1395,7 @@ export default function ProcurementPage({
 
       {canManageProcurement ? (
         <CollapsibleSection
+          sectionId="deletion-audit"
           title="Purchase order deletion audit"
           isOpen={auditLogOpen}
           onToggle={() => setAuditLogOpen((open) => !open)}
@@ -1421,6 +1444,7 @@ export default function ProcurementPage({
       ) : null}
 
       <CollapsibleSection
+        sectionId="cost-allocation"
         title="Cost allocation summary"
         isOpen={costSummaryOpen}
         onToggle={() => setCostSummaryOpen((open) => !open)}

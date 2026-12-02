@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSectionFrame } from './pageSection.js'
 import {
   AUTO_CLOCK_OUT_HOURS,
   MINIMUM_WORK_HOURS_PER_DAY,
@@ -83,7 +84,19 @@ function EditableNumberCell({ value, onChange, disabled, step = '1', min = '0' }
   )
 }
 
-function PayrollSection({ title, isOpen, onToggle, children }) {
+function PayrollSection({ sectionId, title, isOpen, onToggle, children }) {
+  const frame = useSectionFrame(sectionId)
+  if (frame === 'hidden') {
+    return null
+  }
+  if (frame === 'page') {
+    return (
+      <section className="panel-section">
+        <h3>{title}</h3>
+        <div className="payroll-section-body">{children}</div>
+      </section>
+    )
+  }
   return (
     <div className="payroll-section">
       <button type="button" className="payroll-section-toggle" onClick={onToggle}>
@@ -525,6 +538,7 @@ export default function PayrollPage({
 
       {canEditDailyWageRates ? (
         <PayrollSection
+          sectionId="wage-rates"
           title="Daily wage rates"
           isOpen={showDailyWageRates}
           onToggle={() => setShowDailyWageRates((prev) => !prev)}
@@ -586,6 +600,7 @@ export default function PayrollPage({
       )}
 
       <PayrollSection
+        sectionId="advances"
         title="Advances"
         isOpen={showAdvances}
         onToggle={() => setShowAdvances((prev) => !prev)}
@@ -664,7 +679,7 @@ export default function PayrollPage({
         </div>
       </PayrollSection>
 
-      <PayrollSection title="Wages" isOpen={showWages} onToggle={() => setShowWages((prev) => !prev)}>
+      <PayrollSection sectionId="wages" title="Wages" isOpen={showWages} onToggle={() => setShowWages((prev) => !prev)}>
         <div className="form-grid payroll-toolbar">
           <label>
             Contract type
@@ -863,6 +878,7 @@ export default function PayrollPage({
       </PayrollSection>
 
       <PayrollSection
+        sectionId="salaries"
         title="Salaries"
         isOpen={showSalaries}
         onToggle={() => setShowSalaries((prev) => !prev)}
@@ -1046,6 +1062,7 @@ export default function PayrollPage({
       </PayrollSection>
 
       <PayrollSection
+        sectionId="exceptions"
         title="Attendance exceptions"
         isOpen={showAttendanceExceptions}
         onToggle={() => setShowAttendanceExceptions((prev) => !prev)}
