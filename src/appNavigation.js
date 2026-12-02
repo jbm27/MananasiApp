@@ -190,3 +190,28 @@ export const APP_NAV = [
     page: 'worker-transport',
   },
 ]
+
+export function labelForPath(pathname) {
+  const path = pathname || '/'
+  for (const item of APP_NAV) {
+    const child = (item.children ?? []).find((entry) => entry.path === path)
+    if (child) {
+      return child.label
+    }
+  }
+  for (const item of APP_NAV) {
+    if (item.path === '/' ? path === '/' : path === item.path || path.startsWith(`${item.path}/`)) {
+      return item.label
+    }
+  }
+  if (path.startsWith('/employees')) {
+    return 'Employee'
+  }
+  if (path.startsWith('/account/password')) {
+    return 'Change password'
+  }
+  if (path.startsWith('/admin/sign-in-accounts')) {
+    return 'Sign-in accounts'
+  }
+  return 'Mananasi'
+}

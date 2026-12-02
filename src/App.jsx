@@ -169,6 +169,7 @@ import {
 } from './silageCodes.js'
 
 import AppNav from './AppNav.jsx'
+import { labelForPath } from './appNavigation.js'
 import { usePageSection, useSectionFrame } from './pageSection.js'
 import { PageSectionProvider } from './pageSection.jsx'
 import { useBackendSync } from './hooks/useBackendSync.js'
@@ -11150,8 +11151,34 @@ function hydrateAppState(data, setters) {
 }
 
 function App() {
+  const location = useLocation()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuPath, setMenuPath] = useState(location.pathname)
+  if (menuPath !== location.pathname) {
+    setMenuPath(location.pathname)
+    if (menuOpen) {
+      setMenuOpen(false)
+    }
+  }
   const { ready, initialData, loadStatus, persist, syncError, syncing, lastSavedAt } =
     useBackendSync()
+  useEffect(() => {
+    if (!menuOpen) {
+      return undefined
+    }
+    function onKeyDown(event) {
+      if (event.key === 'Escape') {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.body.style.overflow = previousOverflow
+    }
+  }, [menuOpen])
   const hydratedRef = useRef(false)
   const persistDelayRef = useRef(900)
   const today = new Date().toISOString().slice(0, 10)
@@ -13852,8 +13879,23 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className={`app-shell${menuOpen ? ' menu-open' : ''}`}>
+      <header className="mobile-bar">
+        <button
+          type="button"
+          className="mobile-menu-button"
+          aria-expanded={menuOpen}
+          aria-controls="app-menu"
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          {menuOpen ? 'Close' : 'Menu'}
+        </button>
+        <div className="mobile-bar-title">
+          <strong>{labelForPath(location.pathname)}</strong>
+          <span>{currentUser?.name ?? ''}</span>
+        </div>
+      </header>
+      <aside className="sidebar" id="app-menu">
         <h1>Mananasi Fibre App</h1>
         <p>Production and logistics modules</p>
         <div className="session-box">
@@ -13863,7 +13905,9 @@ function App() {
           <p className="session-signed-name">{currentUser?.name ?? '—'}</p>
           {isLeadershipTeamMember(currentUser) ? (
             <p>
-              <Link to="/account/password">Change password</Link>
+              <Link to="/account/password" onClick={() => setMenuOpen(false)}>
+                Change password
+              </Link>
             </p>
           ) : null}
           <p className="backend-sync-status">
@@ -13880,6 +13924,7 @@ function App() {
           allowedPages={allowedPages}
           isAdmin={isAppAdmin(currentUser)}
           dataEntryPermissions={currentUserDataEntryPermissions}
+          onNavigate={() => setMenuOpen(false)}
         />
       </aside>
       <main className="content">

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { APP_NAV } from './appNavigation.js'
 
-export default function AppNav({ allowedPages, isAdmin, dataEntryPermissions }) {
+export default function AppNav({ allowedPages, isAdmin, dataEntryPermissions, onNavigate }) {
   const { pathname } = useLocation()
   const [forced, setForced] = useState({})
 
@@ -20,7 +20,7 @@ export default function AppNav({ allowedPages, isAdmin, dataEntryPermissions }) 
         )
         if (children.length === 0) {
           return (
-            <NavLink key={item.id} to={item.path} end>
+            <NavLink key={item.id} to={item.path} end onClick={onNavigate}>
               {item.label}
             </NavLink>
           )
@@ -30,7 +30,7 @@ export default function AppNav({ allowedPages, isAdmin, dataEntryPermissions }) 
         return (
           <div key={item.id} className="nav-group">
             <div className="nav-group-row">
-              <NavLink to={item.path} end>
+              <NavLink to={item.path} end onClick={onNavigate}>
                 {item.label}
               </NavLink>
               <button
@@ -51,7 +51,7 @@ export default function AppNav({ allowedPages, isAdmin, dataEntryPermissions }) 
             {expanded ? (
               <div className="nav-sub">
                 {children.map((child) => (
-                  <NavLink key={child.path} to={child.path} end>
+                  <NavLink key={child.path} to={child.path} end onClick={onNavigate}>
                     {child.label}
                   </NavLink>
                 ))}
