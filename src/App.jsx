@@ -13154,10 +13154,13 @@ function App() {
       }
     }
     const hasOutput = (existing?.lines ?? []).some((line) => Number(line.outputKg) > 0)
-    if (existing && hasOutput && Number(existing.fibreLength) !== identity.value.fibreLength) {
+    const stockChanged = existing?.sourceStockCode
+      ? existing.sourceStockCode !== identity.value.sourceStockCode
+      : Number(existing?.fibreLength) !== identity.value.fibreLength
+    if (existing && hasOutput && stockChanged) {
       return {
         ok: false,
-        message: 'Fibre length is fixed once carded output has been recorded for this shift.',
+        message: 'Cut fibre stock is fixed once carded output has been recorded for this shift.',
         shiftId: existing.id,
       }
     }
@@ -13167,6 +13170,7 @@ function App() {
       date: identity.value.date,
       shiftNumber: identity.value.shiftNumber,
       fibreLength: identity.value.fibreLength,
+      sourceStockCode: identity.value.sourceStockCode,
       supervisorId: team.supervisorId,
       supervisorName: team.supervisorName,
       attendantIds: team.memberIds,

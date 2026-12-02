@@ -92,7 +92,7 @@ export default function CardingPage({
   const [editingShiftId, setEditingShiftId] = useState('')
   const [shiftDate, setShiftDate] = useState(dateTo)
   const [shiftNumber, setShiftNumber] = useState('1')
-  const [fibreLength, setFibreLength] = useState('')
+  const [shiftSourceStockCode, setShiftSourceStockCode] = useState('')
   const [supervisorId, setSupervisorId] = useState('')
   const [attendantIds, setAttendantIds] = useState([])
   const [lineShiftId, setLineShiftId] = useState('')
@@ -163,7 +163,8 @@ export default function CardingPage({
     cardingShifts.find((shift) => shift.id === lineShiftId) ?? filteredShifts[0] ?? cardingShifts[0]
   const activeLineShiftId = lineShiftId || selectedLineShift?.id || ''
   const activeShift = cardingShifts.find((shift) => shift.id === activeLineShiftId) ?? null
-  const previewBatch = sourceStockCode ? batchFromTraceableStockCode(sourceStockCode) : ''
+  const outputSourceStockCode = activeShift?.sourceStockCode || sourceStockCode
+  const previewBatch = outputSourceStockCode ? batchFromTraceableStockCode(outputSourceStockCode) : ''
   const previewRoot =
     activeShift && previewBatch ? cardedStockRoot(previewBatch, activeShift.fibreLength) : ''
   const previewBales = previewRoot
@@ -180,7 +181,7 @@ export default function CardingPage({
   const cutOptions = stockOptionsForEntry(
     looseStockOptions,
     selectedBatchFilter,
-    sourceStockCode,
+    outputSourceStockCode,
     {
       code: editingLine?.sourceStockCode ?? '',
       kg: Number(editingLine?.inputKg) || 0,
@@ -214,6 +215,19 @@ export default function CardingPage({
     (cardingShifts.find((shift) => shift.id === editingShiftId)?.lines ?? []).some(
       (line) => Number(line.outputKg) > 0,
     )
+  const lockedLength = lengthLocked
+    ? cardingShifts.find((shift) => shift.id === editingShiftId)?.fibreLength
+    : null
+  const shiftCutOptions = stockOptionsForEntry(
+    looseStockOptions,
+    selectedBatchFilter,
+    shiftSourceStockCode,
+    null,
+    (code) =>
+      isCutLooseStockCode(code) &&
+      (lockedLength == null || lengthFromCutStockCode(code) === parseFibreLength(lockedLength)),
+  )
+  const selectedCutLength = lengthFromCutStockCode(shiftSourceStockCode)
 
   const attendanceRows = Object.values(
     filteredShifts.reduce((map, shift) => {
@@ -265,7 +279,7 @@ export default function CardingPage({
     setEditingShiftId('')
     setShiftDate(dateTo)
     setShiftNumber('1')
-    setFibreLength('')
+    setShiftSourceStockCode('')
     setSupervisorId('')
     setAttendantIds([])
   }
@@ -293,7 +307,9 @@ export default function CardingPage({
     setEditingShiftId(shift.id)
     setShiftDate(shift.date)
     setShiftNumber(String(shift.shiftNumber))
-    setFibreLength(String(shift.fibreLength ?? ''))
+    setShiftSourceStockCode(
+      shift.sourceStockCode || (shift.lines ?? []).find((line) => line.sourceStockCode)?.sourceStockCode || '',
+    )
     setSupervisorId(shift.supervisorId ?? '')
     setAttendantIds([...(shift.attendantIds ?? [])])
     setStatus('')
@@ -360,7 +376,7 @@ export default function CardingPage({
       id: editingShiftId,
       date: shiftDate,
       shiftNumber,
-      fibreLength,
+      sourceStockCode: shiftSourceStockCode,
       supervisorId,
       attendantIds,
     })
@@ -372,6 +388,7 @@ export default function CardingPage({
     setStatus(`${advisory}${result.message}`)
     if (!editingShiftId && result.shiftId) {
       setLineShiftId(result.shiftId)
+      setSourceStockCode(shiftSourceStockCode)
       setShowLineEntry(true)
       openSection('record-output')
     } else {
@@ -414,7 +431,7 @@ export default function CardingPage({
     const result = onSaveCardingLine({
       shiftId: activeLineShiftId,
       lineId: editingLineId,
-      sourceStockCode,
+      sourceStockCode: activeShift?.sourceStockCode || sourceStockCode,
       inputKg,
       baleWeights,
     })
@@ -484,9 +501,10 @@ export default function CardingPage({
       <h2>Cutting and carding</h2>
       <p>
         Purified fibre is cut to a length first. 100 kg of 2026-024-PUR cut to 40 mm becomes
-        2026-024-CUT40. Carding then takes that cut stock, so CUT40 becomes CAR40. Set the fibre
-        length when the carding shift starts. Each bound bale is weighed and coded, for example
-        2026-024-CAR40-86 for an 86 kg bale. Stock lists those bales together as 2026-024-CAR40.
+        2026-024-CUT40. A carding shift uses one of those cut stocks, and that stock sets the
+        length, so 2026-024-CUT40 is carded as 2026-024-CAR40. Each bound bale is weighed and
+        coded, for example 2026-024-CAR40-86 for an 86 kg bale. Stock lists those bales together
+        as 2026-024-CAR40.
         Efficiency is carded kg divided by the cut fibre that went in.
       </p>
 
@@ -660,16 +678,20 @@ export default function CardingPage({
             </select>
           </label>
           <label>
-            Fibre Length
-            <input
-              type="number"
-              min="1"
-              step="1"
-              value={fibreLength}
-              onChange={(event) => setFibreLength(event.target.value)}
-              readOnly={lengthLocked}
+            Cut fibre stock
+            <select
+              value={shiftSourceStockCode}
+              onChange={(event) => setShiftSourceStockCode(event.target.value)}
+              disabled={lengthLocked && Boolean(shiftSourceStockCode)}
               required
-            />
+            >
+              <option value="">Select cut fibre stock</option>
+              {shiftCutOptions.map((option) => (
+                <option key={option.stockCode} value={option.stockCode}>
+                  {option.stockCode} ({Number(option.totalKg).toLocaleString()} kg)
+                </option>
+              ))}
+            </select>
           </label>
           <label>
             Carding Supervisor (optional, {editingShiftId ? 'all' : 'clocked in'})
@@ -702,10 +724,10 @@ export default function CardingPage({
             </div>
           </label>
           <p className="inline-hint">
-            {fibreLength
-              ? `All fibre on this shift is taken from ${cutGrade(fibreLength) || 'CUT…'} and stocked as ${cardedGrade(fibreLength) || 'CAR…'}.`
-              : 'Enter the length once for the shift. Output is taken from cut fibre of that length.'}
-            {lengthLocked ? ' Length is fixed because carded output has already been recorded.' : ''}
+            {shiftSourceStockCode && selectedCutLength
+              ? `${shiftSourceStockCode} will be carded as ${cardedStockRoot(batchFromTraceableStockCode(shiftSourceStockCode), selectedCutLength)}.`
+              : 'Select the cut fibre stock. Its length is the length carded on this shift.'}
+            {lengthLocked ? ' The stock is fixed because carded output has already been recorded.' : ''}
             {' '}Leave the supervisor blank when the line is running without one.
           </p>
           {warnings.length > 0 ? (
@@ -744,8 +766,13 @@ export default function CardingPage({
             <select
               value={activeLineShiftId}
               onChange={(event) => {
-                setLineShiftId(event.target.value)
+                const nextId = event.target.value
+                setLineShiftId(nextId)
                 setEditingLineId('')
+                const nextShift = cardingShifts.find((shift) => shift.id === nextId)
+                if (nextShift?.sourceStockCode) {
+                  setSourceStockCode(nextShift.sourceStockCode)
+                }
               }}
               disabled={Boolean(editingLineId)}
             >
@@ -753,11 +780,17 @@ export default function CardingPage({
               {shiftChoices.map((shift) => (
                 <option key={shift.id} value={shift.id}>
                   {formatDisplayDate(shift.date)} · shift {shift.shiftNumber} ·{' '}
-                  {cardedGrade(shift.fibreLength)}
+                  {shift.sourceStockCode || cardedGrade(shift.fibreLength)}
                 </option>
               ))}
             </select>
           </label>
+          {activeShift?.sourceStockCode ? (
+            <p className="inline-hint">
+              Cut fibre stock: <strong>{activeShift.sourceStockCode}</strong>. This is carded as{' '}
+              {cardedGrade(activeShift.fibreLength)}.
+            </p>
+          ) : (
           <label>
             Cut fibre stock
             <select value={sourceStockCode} onChange={(event) => setSourceStockCode(event.target.value)}>
@@ -771,6 +804,7 @@ export default function CardingPage({
               ))}
             </select>
           </label>
+          )}
           <label>
             Cut fibre in (kg)
             <input
@@ -855,7 +889,8 @@ export default function CardingPage({
           return (
             <div key={shift.id}>
               <h3>
-                {formatDisplayDate(shift.date)} · shift {shift.shiftNumber} · {cardedGrade(shift.fibreLength)}
+                {formatDisplayDate(shift.date)} · shift {shift.shiftNumber} ·{' '}
+                {shift.sourceStockCode || cardedGrade(shift.fibreLength)}
               </h3>
               <p className="inline-hint">
                 {shift.supervisorName || 'No supervisor'}

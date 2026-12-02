@@ -491,15 +491,16 @@ export function normalizePurificationProduction(input) {
 
 export function normalizeCardingShiftIdentity(input) {
   const shiftNumber = parseShiftNumber(input?.shiftNumber)
-  const fibreLength = parseFibreLength(input?.fibreLength)
+  const sourceStockCode = canonicalizeFibreStockCode(String(input?.sourceStockCode ?? '').trim())
+  const fibreLength = lengthFromCutStockCode(sourceStockCode)
   if (!input?.date) {
     return { error: 'Choose the shift date.' }
   }
   if (shiftNumber == null) {
     return { error: 'Shift number must be 1, 2, or 3.' }
   }
-  if (fibreLength == null) {
-    return { error: 'Enter the fibre length as a whole number, for example 80. It becomes the XX in CARXX.' }
+  if (!isCutLooseStockCode(sourceStockCode) || fibreLength == null) {
+    return { error: 'Select the cut fibre stock for this shift. The fibre length comes from that stock.' }
   }
   return {
     error: '',
@@ -507,6 +508,7 @@ export function normalizeCardingShiftIdentity(input) {
       date: input.date,
       shiftNumber,
       fibreLength,
+      sourceStockCode,
     },
   }
 }
@@ -570,7 +572,7 @@ export function normalizeCardingLine(input, fibreLength) {
   }
   const length = parseFibreLength(fibreLength)
   if (length == null) {
-    return { error: 'Set the fibre length on the shift before recording output.' }
+    return { error: 'Select the cut fibre stock on the shift before recording output.' }
   }
   if (!isCutLooseStockCode(sourceStockCode) || lengthFromCutStockCode(sourceStockCode) !== length) {
     return {
