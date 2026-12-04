@@ -13240,6 +13240,14 @@ function App() {
     if (production.error) {
       return { ok: false, message: production.error }
     }
+    const runtimeHours = Number(input.runtimeHours)
+    if (!Number.isFinite(runtimeHours) || runtimeHours <= 0 || runtimeHours > 24) {
+      return {
+        ok: false,
+        message: 'Enter the shift runtime in hours, up to 24. Uptime is that time divided by 8 hours.',
+      }
+    }
+    const runtime = Number(runtimeHours.toFixed(1))
     const existingLine = input.lineId
       ? (shift.lines ?? []).find((line) => line.id === input.lineId)
       : null
@@ -13270,7 +13278,7 @@ function App() {
       const lines = existingLine
         ? (item.lines ?? []).map((line) => (line.id === existingLine.id ? nextLine : line))
         : [nextLine, ...(item.lines ?? [])]
-      return { ...item, lines }
+      return { ...item, lines, runtimeHours: runtime }
     })
     const saleShortfall = describeCardedSaleShortfall(nextShifts, invoiceStockIssues, stockCreations)
     if (saleShortfall) {
@@ -13284,7 +13292,7 @@ function App() {
         const lines = existingLine
           ? (item.lines ?? []).map((line) => (line.id === existingLine.id ? nextLine : line))
           : [nextLine, ...(item.lines ?? [])]
-        return { ...item, lines }
+        return { ...item, lines, runtimeHours: runtime }
       }),
     )
     const baleList = nextLine.bales.map((bale) => bale.baleCode).join(', ')

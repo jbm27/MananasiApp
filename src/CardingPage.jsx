@@ -8,10 +8,16 @@ import {
   cardedBaleCode,
   cardedGrade,
   cardedStockRoot,
+  cardingProductionRate,
+  cardingUptimeRatio,
   cutGrade,
   cutStockCode,
+  formatCardingProductionRate,
+  formatCardingUptime,
   formatDisplayDate,
   formatEfficiencyRatio,
+  formatProductionRate,
+  formatUptimeRatio,
   isCutLooseStockCode,
   isPurLooseStockCode,
   lengthFromCutStockCode,
@@ -99,6 +105,8 @@ export default function CardingPage({
   const [editingLineId, setEditingLineId] = useState('')
   const [sourceStockCode, setSourceStockCode] = useState('')
   const [inputKg, setInputKg] = useState('')
+  const [runtimeHours, setRuntimeHours] = useState('')
+  const [runtimeShiftId, setRuntimeShiftId] = useState('')
   const [baleWeights, setBaleWeights] = useState([''])
   const [printableBales, setPrintableBales] = useState([])
   const [status, setStatus] = useState('')
@@ -158,6 +166,27 @@ export default function CardingPage({
   const totalInputKg = visibleLines.reduce((sum, line) => sum + (Number(line.inputKg) || 0), 0)
   const totalOutputKg = visibleLines.reduce((sum, line) => sum + (Number(line.outputKg) || 0), 0)
   const overallEfficiency = totalInputKg > 0 ? totalOutputKg / totalInputKg : null
+  const shiftsWithRuntime = filteredShifts.filter((shift) => Number(shift.runtimeHours) > 0)
+  const averageUptime =
+    shiftsWithRuntime.length > 0
+      ? shiftsWithRuntime.reduce((sum, shift) => sum + cardingUptimeRatio(shift.runtimeHours), 0) /
+        shiftsWithRuntime.length
+      : null
+  const shiftOutputKg = (shift) =>
+    (selectedBatchFilter === 'all'
+      ? shift.lines ?? []
+      : (shift.lines ?? []).filter(
+          (line) => normalizeBatchNumber(line.batchNumber) === selectedBatchFilter,
+        )
+    ).reduce((sum, line) => sum + (Number(line.outputKg) || 0), 0)
+  const ratedShifts = shiftsWithRuntime.filter((shift) => shiftOutputKg(shift) > 0)
+  const averageProductionRate =
+    ratedShifts.length > 0
+      ? ratedShifts.reduce(
+          (sum, shift) => sum + cardingProductionRate(shiftOutputKg(shift), shift.runtimeHours),
+          0,
+        ) / ratedShifts.length
+      : null
   const warnings = staffingWarnings(attendantIds.length)
   const selectedLineShift =
     cardingShifts.find((shift) => shift.id === lineShiftId) ?? filteredShifts[0] ?? cardingShifts[0]
@@ -177,6 +206,15 @@ export default function CardingPage({
     return Number.isFinite(value) && value > 0 ? sum + value : sum
   }, 0)
   const editingLine = activeShift?.lines?.find((line) => line.id === editingLineId)
+  const runtimeValue =
+    activeShift && runtimeShiftId === activeShift.id
+      ? runtimeHours
+      : activeShift?.runtimeHours > 0
+        ? String(activeShift.runtimeHours)
+        : ''
+  const otherShiftOutputKg = (activeShift?.lines ?? [])
+    .filter((line) => line.id !== editingLineId)
+    .reduce((sum, line) => sum + (Number(line.outputKg) || 0), 0)
   const cutLengthOnShift = activeShift?.fibreLength
   const cutOptions = stockOptionsForEntry(
     looseStockOptions,
@@ -322,6 +360,8 @@ export default function CardingPage({
     setEditingLineId(line.id)
     setSourceStockCode(line.sourceStockCode ?? '')
     setInputKg(line.inputKg > 0 ? String(line.inputKg) : '')
+    setRuntimeShiftId(shift.id)
+    setRuntimeHours(shift.runtimeHours > 0 ? String(shift.runtimeHours) : '')
     setBaleWeights(
       line.bales?.length
         ? line.bales.map((bale) => String(bale.weightKg))
@@ -434,6 +474,7 @@ export default function CardingPage({
       sourceStockCode: activeShift?.sourceStockCode || sourceStockCode,
       inputKg,
       baleWeights,
+      runtimeHours: runtimeValue,
     })
     if (!result.ok) {
       setStatus(result.message)
@@ -556,7 +597,19 @@ export default function CardingPage({
           <h3>Efficiency</h3>
           <p>{formatEfficiencyRatio(overallEfficiency)}</p>
         </article>
+        <article className="card">
+          <h3>Uptime</h3>
+          <p>{formatUptimeRatio(averageUptime)}</p>
+        </article>
+        <article className="card">
+          <h3>Production rate</h3>
+          <p>{formatProductionRate(averageProductionRate)}</p>
+        </article>
       </div>
+      <p className="inline-hint">
+        Uptime is runtime divided by 8 hours. Production rate is carded kilograms per runtime hour.
+        Both averages use the shifts in this view that have a runtime.
+      </p>
 
       <CollapsibleSection
         sectionId="cut"
@@ -773,6 +826,8 @@ export default function CardingPage({
                 if (nextShift?.sourceStockCode) {
                   setSourceStockCode(nextShift.sourceStockCode)
                 }
+                setRuntimeShiftId(nextId)
+                setRuntimeHours(nextShift?.runtimeHours > 0 ? String(nextShift.runtimeHours) : '')
               }}
               disabled={Boolean(editingLineId)}
             >
@@ -805,6 +860,21 @@ export default function CardingPage({
             </select>
           </label>
           )}
+          <label>
+            Runtime (hours)
+            <input
+              type="number"
+              min="0.1"
+              max="24"
+              step="0.1"
+              value={runtimeValue}
+              onChange={(event) => {
+                setRuntimeShiftId(activeShift?.id ?? '')
+                setRuntimeHours(event.target.value)
+              }}
+              required
+            />
+          </label>
           <label>
             Cut fibre in (kg)
             <input
@@ -850,6 +920,9 @@ export default function CardingPage({
             {inputKg && previewOutputKg > 0
               ? ` Efficiency ${formatEfficiencyRatio(efficiencyPreview(inputKg, previewOutputKg))}.`
               : ''}
+            {Number(runtimeValue) > 0
+              ? ` Uptime ${formatCardingUptime(runtimeValue)}. Production rate ${formatCardingProductionRate(otherShiftOutputKg + previewOutputKg, runtimeValue)}.`
+              : ' Uptime is the runtime divided by 8 hours. Production rate is carded kg per runtime hour.'}
           </p>
           <div className="record-edit-actions">
             <button type="submit">{editingLineId ? 'Save Output' : 'Add Output'}</button>
@@ -897,6 +970,9 @@ export default function CardingPage({
                 {shift.attendantNames?.length ? ` · ${shift.attendantNames.join(', ')}` : ''}
                 {shiftIn > 0
                   ? ` · efficiency ${formatEfficiencyRatio(shiftOut / shiftIn)}`
+                  : ''}
+                {Number(shift.runtimeHours) > 0
+                  ? ` · runtime ${Number(shift.runtimeHours).toLocaleString()} h · uptime ${formatCardingUptime(shift.runtimeHours)} · ${formatCardingProductionRate(shiftOut, shift.runtimeHours)}`
                   : ''}
               </p>
               {canManage ? (

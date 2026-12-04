@@ -59,6 +59,55 @@ export function formatEfficiencyRatio(value) {
   return Number(value).toFixed(3)
 }
 
+export const CARDING_SHIFT_HOURS = 8
+
+export function cardingUptimeRatio(runtimeHours) {
+  const hours = Number(runtimeHours)
+  if (!(hours > 0)) {
+    return null
+  }
+  return hours / CARDING_SHIFT_HOURS
+}
+
+export function formatCardingUptime(runtimeHours) {
+  const ratio = cardingUptimeRatio(runtimeHours)
+  if (ratio == null) {
+    return '—'
+  }
+  return `${Number((ratio * 100).toFixed(1))}%`
+}
+
+export function formatUptimeRatio(ratio) {
+  if (ratio == null || Number.isNaN(Number(ratio))) {
+    return '—'
+  }
+  return `${Number((Number(ratio) * 100).toFixed(1))}%`
+}
+
+export function cardingProductionRate(outputKg, runtimeHours) {
+  const hours = Number(runtimeHours)
+  const output = Number(outputKg)
+  if (!(hours > 0) || !Number.isFinite(output) || output < 0) {
+    return null
+  }
+  return output / hours
+}
+
+export function formatCardingProductionRate(outputKg, runtimeHours) {
+  const rate = cardingProductionRate(outputKg, runtimeHours)
+  if (rate == null) {
+    return '—'
+  }
+  return `${Number(rate.toFixed(1)).toLocaleString()} kg/h`
+}
+
+export function formatProductionRate(kgPerHour) {
+  if (kgPerHour == null || Number.isNaN(Number(kgPerHour))) {
+    return '—'
+  }
+  return `${Number(Number(kgPerHour).toFixed(1)).toLocaleString()} kg/h`
+}
+
 export function isUbrLooseStockCode(stockCode) {
   return /-UBR$/.test(String(stockCode ?? '').trim())
 }
