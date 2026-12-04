@@ -972,24 +972,6 @@ export default function CardingPage({
                   ? ` · efficiency ${formatEfficiencyRatio(shiftOut / shiftIn)}`
                   : ''}
               </p>
-              <div className="kpi-grid">
-                <article className="card">
-                  <h3>Runtime</h3>
-                  <p>
-                    {Number(shift.runtimeHours) > 0
-                      ? `${Number(shift.runtimeHours).toLocaleString()} h`
-                      : '—'}
-                  </p>
-                </article>
-                <article className="card">
-                  <h3>Uptime</h3>
-                  <p>{formatCardingUptime(shift.runtimeHours)}</p>
-                </article>
-                <article className="card">
-                  <h3>Production rate</h3>
-                  <p>{formatCardingProductionRate(shiftOut, shift.runtimeHours)}</p>
-                </article>
-              </div>
               {canManage ? (
                 <div className="record-edit-actions">
                   <button type="button" onClick={() => startEditingShift(shift)}>
@@ -1009,6 +991,8 @@ export default function CardingPage({
                       <th>CAR Out</th>
                       <th>Out (kg)</th>
                       <th>Efficiency</th>
+                      <th>Uptime efficiency</th>
+                      <th>Production rate</th>
                       <th></th>
                     </tr>
                   </thead>
@@ -1027,6 +1011,8 @@ export default function CardingPage({
                         </td>
                         <td>{line.outputKg}</td>
                         <td>{formatEfficiencyRatio(line.efficiency)}</td>
+                        <td>{formatCardingUptime(shift.runtimeHours)}</td>
+                        <td>{formatCardingProductionRate(line.outputKg, shift.runtimeHours)}</td>
                         <td>
                           <div className="record-edit-actions">
                             {line.bales?.length ? (
@@ -1054,7 +1040,7 @@ export default function CardingPage({
                     ))}
                     {lines.length === 0 ? (
                       <tr>
-                        <td colSpan="6">No output recorded on this shift yet.</td>
+                        <td colSpan="8">No output recorded on this shift yet.</td>
                       </tr>
                     ) : null}
                   </tbody>
