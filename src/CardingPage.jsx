@@ -971,10 +971,25 @@ export default function CardingPage({
                 {shiftIn > 0
                   ? ` · efficiency ${formatEfficiencyRatio(shiftOut / shiftIn)}`
                   : ''}
-                {Number(shift.runtimeHours) > 0
-                  ? ` · runtime ${Number(shift.runtimeHours).toLocaleString()} h · uptime ${formatCardingUptime(shift.runtimeHours)} · ${formatCardingProductionRate(shiftOut, shift.runtimeHours)}`
-                  : ''}
               </p>
+              <div className="kpi-grid">
+                <article className="card">
+                  <h3>Runtime</h3>
+                  <p>
+                    {Number(shift.runtimeHours) > 0
+                      ? `${Number(shift.runtimeHours).toLocaleString()} h`
+                      : '—'}
+                  </p>
+                </article>
+                <article className="card">
+                  <h3>Uptime</h3>
+                  <p>{formatCardingUptime(shift.runtimeHours)}</p>
+                </article>
+                <article className="card">
+                  <h3>Production rate</h3>
+                  <p>{formatCardingProductionRate(shiftOut, shift.runtimeHours)}</p>
+                </article>
+              </div>
               {canManage ? (
                 <div className="record-edit-actions">
                   <button type="button" onClick={() => startEditingShift(shift)}>
