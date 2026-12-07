@@ -172,10 +172,12 @@ import { PageSectionProvider } from './pageSection.jsx'
 import { useBackendSync } from './hooks/useBackendSync.js'
 import {
   changeLeadershipPassword,
+  createSignInAccount,
   fetchAppState,
   fetchLeadershipAccounts,
   leadershipLogin,
   postAttendanceEvent,
+  removeSignInAccount,
   setLeadershipPassword,
 } from './api/client.js'
 
@@ -302,6 +304,7 @@ const DATA_ENTRY_PERMISSION_IDS = [
   'employee-role-all',
   'employee-wage-rates',
   'employee-add',
+  'employee-sign-in',
   'employee-edit',
   'procurement-entry',
   'procurement-approval-limits',
@@ -328,6 +331,7 @@ const DATA_ENTRY_PERMISSION_LABELS = {
   'employee-role-all': 'Edit roles for all employees (including permanent)',
   'employee-wage-rates': 'Edit daily wage rate settings',
   'employee-add': 'Add new employees',
+  'employee-sign-in': 'Create sign-in accounts',
   'employee-edit': 'Edit employee personal and employment details',
   'procurement-entry': 'Create and manage purchase orders and suppliers',
   'procurement-approval-limits': 'Set purchase order approval limits for sign-in employees',
@@ -3042,6 +3046,40 @@ function isLeadershipTeamMember(employee) {
   return ['admin', 'harvesting-manager', 'production-manager', 'director'].includes(employee.role)
 }
 
+function employeeCanSignIn(employee, signInAccounts) {
+  if (!employee || employee.role === 'inactive') {
+    return false
+  }
+  if (isLeadershipTeamMember(employee)) {
+    return true
+  }
+  const ids = signInAccounts instanceof Set ? signInAccounts : new Set((signInAccounts ?? []).map((item) => String(item?.id ?? item)))
+  return ids.has(String(employee.id))
+}
+
+function canManageSignInAccounts(user, dataEntryPermissions) {
+  if (!user || user.role === 'director' || user.role === 'inactive') {
+    return false
+  }
+  return user.role === 'admin' || dataEntryPermissions?.has('employee-sign-in')
+}
+
+async function createSignInAccountWhenReady(payload) {
+  let lastError = null
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      return await createSignInAccount(payload)
+    } catch (error) {
+      lastError = error
+      if (!/not on the server yet/i.test(String(error?.message ?? ''))) {
+        throw error
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    }
+  }
+  throw lastError ?? new Error('That employee is not on the server yet.')
+}
+
 function buildLoginUsername(displayName) {
   return String(displayName ?? '')
     .normalize('NFKD')
@@ -3081,8 +3119,9 @@ function LoginPage({ onLoginSuccess }) {
         <h2>Leadership sign in</h2>
         <p>
           Usernames match each person&apos;s display name: lowercase, spaces become dots (for example{' '}
-          <code>naomi.wanjiku.mbugua</code>). If no password has been set yet, leave the password
-          field blank once, then ask the administrator to set one.
+          <code>naomi.wanjiku.mbugua</code>). A new employee gets a sign-in account from Sign-in
+          accounts, and that account needs a password. If an original account has no password yet,
+          leave the password field blank once, then set one.
         </p>
         <form className="form-grid" onSubmit={handleSubmit}>
           <label>
@@ -3114,7 +3153,7 @@ function LoginPage({ onLoginSuccess }) {
   )
 }
 
-function LeadershipAccountRow({ account, adminEmployeeId, adminPassword, onPasswordSaved }) {
+function LeadershipAccountRow({ account, adminEmployeeId, adminPassword, onPasswordSaved, onRemoved }) {
   const [nextPassword, setNextPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [message, setMessage] = useState('')
@@ -3142,6 +3181,29 @@ function LeadershipAccountRow({ account, adminEmployeeId, adminPassword, onPassw
     }
   }
 
+  async function handleRemove() {
+    const confirmed = window.confirm(`Remove the sign-in account for ${account.name}?`)
+    if (!confirmed) {
+      return
+    }
+    setMessage('')
+    setSaving(true)
+    try {
+      await removeSignInAccount({
+        actorEmployeeId: adminEmployeeId,
+        actorPassword: adminPassword,
+        targetEmployeeId: account.employeeId,
+      })
+      setMessage('Sign-in account removed.')
+      onRemoved?.(account.employeeId)
+      onPasswordSaved()
+    } catch (error) {
+      setMessage(error.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <tr>
       <td>{account.name}</td>
@@ -3154,39 +3216,48 @@ function LeadershipAccountRow({ account, adminEmployeeId, adminPassword, onPassw
           : 'Not set yet — they can sign in once with a blank password'}
       </td>
       <td>
-        <div className="leadership-password-tools">
-          <input
-            type="password"
-            value={nextPassword}
-            onChange={(event) => setNextPassword(event.target.value)}
-            placeholder="New password"
-            autoComplete="new-password"
-          />
-          <input
-            type="password"
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-            placeholder="Confirm"
-            autoComplete="new-password"
-          />
-          <button type="button" onClick={handleSave} disabled={saving}>
-            {saving ? 'Saving…' : 'Save password'}
-          </button>
-          {message ? <span className="inline-hint">{message}</span> : null}
-        </div>
+        {account.canSetPassword ? (
+          <div className="leadership-password-tools">
+            <input
+              type="password"
+              value={nextPassword}
+              onChange={(event) => setNextPassword(event.target.value)}
+              placeholder="New password"
+              autoComplete="new-password"
+            />
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              placeholder="Confirm"
+              autoComplete="new-password"
+            />
+            <button type="button" onClick={handleSave} disabled={saving}>
+              {saving ? 'Saving…' : 'Save password'}
+            </button>
+            {account.canRemove ? (
+              <button type="button" className="secondary-button" onClick={handleRemove} disabled={saving}>
+                Remove sign-in
+              </button>
+            ) : null}
+            {message ? <span className="inline-hint">{message}</span> : null}
+          </div>
+        ) : (
+          <span className="inline-hint">An administrator sets this password.</span>
+        )}
       </td>
     </tr>
   )
 }
 
-function LeadershipChangePasswordPage({ currentUser }) {
+function LeadershipChangePasswordPage({ currentUser, canSignIn }) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [status, setStatus] = useState('')
   const [saving, setSaving] = useState(false)
 
-  if (!isLeadershipTeamMember(currentUser)) {
+  if (!canSignIn) {
     return <Navigate to="/" replace />
   }
 
@@ -3264,12 +3335,125 @@ function LeadershipChangePasswordPage({ currentUser }) {
   )
 }
 
-function LeadershipAccountsPage({ currentUser }) {
+function CreateSignInAccountForm({
+  employees,
+  actorEmployeeId,
+  actorPassword,
+  onActorPasswordChange,
+  presetEmployeeId = '',
+  onCreated,
+}) {
+  const candidates = employees.filter((employee) => employee.role !== 'inactive')
+  const [targetEmployeeId, setTargetEmployeeId] = useState(presetEmployeeId || candidates[0]?.id || '')
+  const [nextPassword, setNextPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [message, setMessage] = useState('')
+  const [saving, setSaving] = useState(false)
+  const selectedId = presetEmployeeId || targetEmployeeId
+  const selected = employees.find((employee) => employee.id === selectedId)
+  const username = selected ? buildLoginUsername(selected.name) : ''
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    setMessage('')
+    setSaving(true)
+    try {
+      const result = await createSignInAccountWhenReady({
+        actorEmployeeId,
+        actorPassword,
+        targetEmployeeId: selectedId,
+        newPassword: nextPassword,
+        confirmPassword,
+      })
+      setNextPassword('')
+      setConfirmPassword('')
+      const savedUsername = result?.username || username
+      setMessage(`Sign-in account created. Username: ${savedUsername}`)
+      onCreated?.(selectedId, savedUsername)
+    } catch (error) {
+      setMessage(error.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!selected) {
+    return <p className="inline-hint">Every active employee already has a sign-in account.</p>
+  }
+
+  return (
+    <form className="form-grid" onSubmit={handleSubmit}>
+      {presetEmployeeId ? null : (
+        <label>
+          Employee
+          <select value={selectedId} onChange={(event) => setTargetEmployeeId(event.target.value)}>
+            {candidates.map((employee) => (
+              <option key={employee.id} value={employee.id}>
+                {employee.name} ({employee.id})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <p className="inline-hint">
+        Username: <code>{username || '—'}</code>
+      </p>
+      {onActorPasswordChange ? (
+        <label>
+          Your password
+          <input
+            type="password"
+            value={actorPassword}
+            onChange={(event) => onActorPasswordChange(event.target.value)}
+            autoComplete="current-password"
+            required
+          />
+        </label>
+      ) : null}
+      <label>
+        Password
+        <input
+          type="password"
+          value={nextPassword}
+          onChange={(event) => setNextPassword(event.target.value)}
+          autoComplete="new-password"
+          minLength={6}
+          required
+        />
+      </label>
+      <label>
+        Confirm password
+        <input
+          type="password"
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+          autoComplete="new-password"
+          minLength={6}
+          required
+        />
+      </label>
+      <button type="submit" disabled={saving || !username}>
+        {saving ? 'Creating…' : 'Create sign-in account'}
+      </button>
+      {message ? <p className="inline-hint">{message}</p> : null}
+    </form>
+  )
+}
+
+function LeadershipAccountsPage({
+  currentUser,
+  employees,
+  signInAccounts,
+  canManageSignIn,
+  onSignInGranted,
+  onSignInRemoved,
+}) {
   const [adminPassword, setAdminPassword] = useState('')
   const [unlocked, setUnlocked] = useState(false)
   const [accounts, setAccounts] = useState([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [createMessage, setCreateMessage] = useState('')
 
   async function loadAccounts(password) {
     const result = await fetchLeadershipAccounts(currentUser.id, password)
@@ -3293,25 +3477,30 @@ function LeadershipAccountsPage({ currentUser }) {
     }
   }
 
-  if (!isAppAdmin(currentUser)) {
+  const eligibleEmployees = employees.filter(
+    (employee) => !employeeCanSignIn(employee, signInAccounts),
+  )
+
+  if (!canManageSignIn) {
     return <Navigate to="/" replace />
   }
 
   return (
     <section className="panel">
-      <h2>Leadership sign-in accounts</h2>
+      <h2>Sign-in accounts</h2>
       <p>
         <Link to="/attendance">Back to attendance</Link>
       </p>
       <p>
-        Only the administrator can view or change leadership passwords. Hashes are stored privately on
-        the server and are not included in the general app data sync.
+        People with the “Create sign-in accounts” permission can add a sign-in account for an
+        employee. Passwords are stored privately on the server and are not included in the general
+        app data sync. An administrator still sets passwords for the original accounts.
       </p>
 
       {!unlocked ? (
         <form className="form-grid" onSubmit={handleUnlock}>
           <label>
-            Confirm your administrator password
+            Confirm your password
             <input
               type="password"
               value={adminPassword}
@@ -3325,29 +3514,45 @@ function LeadershipAccountsPage({ currentUser }) {
           </button>
         </form>
       ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Username</th>
-                <th>Password status</th>
-                <th>Set password</th>
-              </tr>
-            </thead>
-            <tbody>
-              {accounts.map((account) => (
-                <LeadershipAccountRow
-                  key={account.employeeId}
-                  account={account}
-                  adminEmployeeId={currentUser.id}
-                  adminPassword={adminPassword}
-                  onPasswordSaved={() => loadAccounts(adminPassword)}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <h3>New sign-in account</h3>
+          <CreateSignInAccountForm
+            employees={eligibleEmployees}
+            actorEmployeeId={currentUser.id}
+            actorPassword={adminPassword}
+            presetEmployeeId=""
+            onCreated={(employeeId, username) => {
+              onSignInGranted(employeeId)
+              setCreateMessage(`Created ${username}.`)
+              loadAccounts(adminPassword)
+            }}
+          />
+          {createMessage ? <p className="inline-hint">{createMessage}</p> : null}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Username</th>
+                  <th>Password status</th>
+                  <th>Set password</th>
+                </tr>
+              </thead>
+              <tbody>
+                {accounts.map((account) => (
+                  <LeadershipAccountRow
+                    key={account.employeeId}
+                    account={account}
+                    adminEmployeeId={currentUser.id}
+                    adminPassword={adminPassword}
+                    onPasswordSaved={() => loadAccounts(adminPassword)}
+                    onRemoved={onSignInRemoved}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       {error ? <div className="placeholder">{error}</div> : null}
@@ -3533,6 +3738,7 @@ function AddEmployeePage({
   currentUserDataEntryPermissions,
   onAddEmployee,
   onAddEmployeeRole,
+  onSignInGranted,
   roleOptions = employeeRoleOptions,
   pagePermissionOverrides,
   dataEntryPermissionOverrides,
@@ -3545,7 +3751,13 @@ function AddEmployeePage({
   const [role, setRole] = useState('harvester')
   const [newRoleName, setNewRoleName] = useState('')
   const [roleStatus, setRoleStatus] = useState('')
+  const [createSignIn, setCreateSignIn] = useState(false)
+  const [actorPassword, setActorPassword] = useState('')
+  const [signInPassword, setSignInPassword] = useState('')
+  const [signInConfirm, setSignInConfirm] = useState('')
+  const [signInStatus, setSignInStatus] = useState('')
   const canAddEmployees = currentUserDataEntryPermissions.has('employee-add')
+  const canManageSignIn = canManageSignInAccounts(currentUser, currentUserDataEntryPermissions)
   const nextWorkNo = useMemo(
     () => (role === 'director' ? nextDirectorWorkNumber(employees) : nextEmployeeWorkNumber(employees)),
     [employees, role],
@@ -3564,11 +3776,26 @@ function AddEmployeePage({
     }
   }
 
-  function handleProfileSubmit(profile) {
+  async function handleProfileSubmit(profile) {
     if (!profile.name?.trim() || !canAddEmployees) {
       return
     }
-    onAddEmployee({
+    setSignInStatus('')
+    if (canManageSignIn && createSignIn) {
+      if (!actorPassword) {
+        setSignInStatus('Enter your password to create the sign-in account.')
+        return
+      }
+      if (signInPassword.length < 6) {
+        setSignInStatus('Use at least 6 characters for their password.')
+        return
+      }
+      if (signInPassword !== signInConfirm) {
+        setSignInStatus('Their passwords do not match.')
+        return
+      }
+    }
+    const result = onAddEmployee({
       ...profile,
       role,
       position:
@@ -3576,7 +3803,36 @@ function AddEmployeePage({
         roleOptions.find((option) => option.value === role)?.label ||
         getEmployeeRoleLabel(role),
     })
-    navigate(profile.id ? `/employees/${profile.id}` : '/attendance')
+    const employeeId = result?.employee?.id
+    if (!employeeId) {
+      return
+    }
+    if (canManageSignIn && createSignIn) {
+      try {
+        const created = await createSignInAccountWhenReady({
+          actorEmployeeId: currentUser.id,
+          actorPassword,
+          targetEmployeeId: employeeId,
+          newPassword: signInPassword,
+          confirmPassword: signInConfirm,
+        })
+        onSignInGranted?.(employeeId)
+        navigate(`/employees/${employeeId}`, {
+          state: {
+            signInMessage: `Sign-in account created. Username: ${created?.username || buildLoginUsername(profile.name)}`,
+          },
+        })
+        return
+      } catch (error) {
+        navigate(`/employees/${employeeId}/edit`, {
+          state: {
+            signInError: `${error.message} The employee was saved. Create the sign-in account here.`,
+          },
+        })
+        return
+      }
+    }
+    navigate(`/employees/${employeeId}`)
   }
 
   return (
@@ -3651,6 +3907,66 @@ function AddEmployeePage({
             submitLabel="Save employee"
           />
         </article>
+        {canManageSignIn ? (
+          <article className="card">
+            <h3>Sign-in account</h3>
+            <label className="check-item">
+              <input
+                type="checkbox"
+                checked={createSignIn}
+                onChange={(event) => setCreateSignIn(event.target.checked)}
+                disabled={!canAddEmployees}
+              />
+              <span>Create a sign-in account for this employee</span>
+            </label>
+            {createSignIn ? (
+              <div className="form-grid">
+                <p className="inline-hint">
+                  The username is their name in lowercase, with spaces as dots. Confirm your own
+                  password, then choose theirs. Use at least 6 characters.
+                </p>
+                <label>
+                  Your password
+                  <input
+                    type="password"
+                    value={actorPassword}
+                    onChange={(event) => setActorPassword(event.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                </label>
+                <label>
+                  Their password
+                  <input
+                    type="password"
+                    value={signInPassword}
+                    onChange={(event) => setSignInPassword(event.target.value)}
+                    autoComplete="new-password"
+                    minLength={6}
+                    required
+                  />
+                </label>
+                <label>
+                  Confirm their password
+                  <input
+                    type="password"
+                    value={signInConfirm}
+                    onChange={(event) => setSignInConfirm(event.target.value)}
+                    autoComplete="new-password"
+                    minLength={6}
+                    required
+                  />
+                </label>
+              </div>
+            ) : (
+              <p className="inline-hint">
+                Leave this off to add the person without a sign-in account. You can create one later
+                under Sign-in accounts.
+              </p>
+            )}
+            {signInStatus ? <p className="inline-hint">{signInStatus}</p> : null}
+          </article>
+        ) : null}
       </div>
 
       <PageAccessAdminSection
@@ -3671,6 +3987,7 @@ function AddEmployeePage({
 function EmployeeRecordPage({
   employees,
   customEmployeeRoles = [],
+  signInAccounts = [],
   currentUser,
   currentUserDataEntryPermissions,
   dailyWageRates,
@@ -3689,6 +4006,7 @@ function EmployeeRecordPage({
   silageRecords,
 }) {
   const { employeeId } = useParams()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const employee = employees.find((item) => item.id === employeeId)
 
@@ -4175,6 +4493,17 @@ function EmployeeRecordPage({
             <strong>Role:</strong> {getEmployeeRoleLabel(employee.role, customEmployeeRoles)}
           </p>
           <p>
+            <strong>Sign-in:</strong>{' '}
+            {employeeCanSignIn(employee, signInAccounts) ? (
+              <code>{buildLoginUsername(employee.name)}</code>
+            ) : canManageSignInAccounts(currentUser, currentUserDataEntryPermissions) ? (
+              <Link to={`/employees/${employee.id}/edit`}>Create a sign-in account</Link>
+            ) : (
+              'No sign-in account'
+            )}
+          </p>
+          {location.state?.signInMessage ? <p className="inline-hint">{location.state.signInMessage}</p> : null}
+          <p>
             <strong>Contract:</strong> {getContractTypeLabel(employee.contractType)}
             {employee.contractType === 'seasonal' && employee.seasonalGrade
               ? ` (${getSeasonalGradeLabel(employee.seasonalGrade)})`
@@ -4586,6 +4915,7 @@ function EmployeeEditPage({
   employees,
   currentUser,
   currentUserDataEntryPermissions,
+  signInAccounts = [],
   pagePermissionOverrides,
   dataEntryPermissionOverrides,
   dailyWageRates,
@@ -4594,10 +4924,15 @@ function EmployeeEditPage({
   onSaveEmployeePageAccess,
   onSaveEmployeeDataEntryPermissions,
   onUpdateEmployeeProfile,
+  onSignInGranted,
 }) {
   const { employeeId } = useParams()
+  const location = useLocation()
   const employee = employees.find((item) => item.id === employeeId)
   const canEditEmployeeProfile = currentUserDataEntryPermissions.has('employee-edit')
+  const canManageSignIn = canManageSignInAccounts(currentUser, currentUserDataEntryPermissions)
+  const alreadySignsIn = employeeCanSignIn(employee, signInAccounts)
+  const [actorPassword, setActorPassword] = useState('')
   const canEditRole = canEditEmployeeRoleForEmployee(currentUserDataEntryPermissions, employee)
   const canEditRoleAndPermissions = currentUser?.role === 'admin'
   const [permissionsSaveNote, setPermissionsSaveNote] = useState('')
@@ -4794,6 +5129,29 @@ function EmployeeEditPage({
           </form>
           {permissionsSaveNote ? <p className="inline-hint">{permissionsSaveNote}</p> : null}
         </article>
+        {canManageSignIn ? (
+          <article className="card">
+            <h3>Sign-in account</h3>
+            {location.state?.signInError ? (
+              <p className="placeholder">{location.state.signInError}</p>
+            ) : null}
+            {alreadySignsIn ? (
+              <p>
+                Username: <code>{buildLoginUsername(employee.name)}</code>. Change the password from{' '}
+                <Link to="/admin/sign-in-accounts">Sign-in accounts</Link>.
+              </p>
+            ) : (
+              <CreateSignInAccountForm
+                employees={[employee]}
+                actorEmployeeId={currentUser.id}
+                actorPassword={actorPassword}
+                onActorPasswordChange={setActorPassword}
+                presetEmployeeId={employee.id}
+                onCreated={(id) => onSignInGranted?.(id)}
+              />
+            )}
+          </article>
+        ) : null}
         <article className="card">
           <h3>Employee database details</h3>
           {!canEditEmployeeProfile && (
@@ -11088,6 +11446,9 @@ function hydrateAppState(data, setters) {
   if (Array.isArray(hydratedData.customEmployeeRoles)) {
     setters.setCustomEmployeeRoles(hydratedData.customEmployeeRoles)
   }
+  if (Array.isArray(hydratedData.signInAccounts)) {
+    setters.setSignInAccounts(hydratedData.signInAccounts)
+  }
   if (Array.isArray(hydratedData.customers)) setters.setCustomers(hydratedData.customers)
   if (typeof hydratedData.activeBatchNumber === 'string') {
     setters.setActiveBatchNumber(normalizeBatchNumber(hydratedData.activeBatchNumber))
@@ -11224,6 +11585,7 @@ function App() {
   const today = new Date().toISOString().slice(0, 10)
   const [employees, setEmployees] = useState(() => [...mananasiStaffEmployees])
   const [customEmployeeRoles, setCustomEmployeeRoles] = useState([])
+  const [signInAccounts, setSignInAccounts] = useState([])
   const [customers, setCustomers] = useState([])
   const [activeBatchNumber, setActiveBatchNumber] = useState('')
   const [clockedInIds, setClockedInIds] = useState([])
@@ -11306,6 +11668,7 @@ function App() {
     hydrateAppState(initialData, {
       setEmployees,
       setCustomEmployeeRoles,
+      setSignInAccounts,
       setCustomers,
       setActiveBatchNumber,
       setClockedInIds,
@@ -11363,6 +11726,7 @@ function App() {
         version: 1,
         employees,
         customEmployeeRoles,
+        signInAccounts,
         customers,
         activeBatchNumber,
         records,
@@ -11406,6 +11770,7 @@ function App() {
     [
       employees,
       customEmployeeRoles,
+      signInAccounts,
       customers,
       activeBatchNumber,
       records,
@@ -11496,11 +11861,24 @@ function App() {
   const signInEmployees = useMemo(
     () =>
       employees
-        .filter(isLeadershipTeamMember)
+        .filter((employee) => employeeCanSignIn(employee, signInAccounts))
         .slice()
         .sort(compareEmployeesByName),
-    [employees],
+    [employees, signInAccounts],
   )
+
+  function handleSignInAccountGranted(employeeId) {
+    persistDelayRef.current = 0
+    setSignInAccounts((prev) =>
+      prev.some((item) => item.id === employeeId) ? prev : [...prev, { id: employeeId }],
+    )
+  }
+
+  function handleSignInAccountRemoved(employeeId) {
+    persistDelayRef.current = 0
+    setSignInAccounts((prev) => prev.filter((item) => item.id !== employeeId))
+    markEntitiesDeleted('signInAccounts', employeeId)
+  }
 
   const availableBatchNumbers = useMemo(() => {
     const active = activeBatchNumber ? normalizeBatchNumber(activeBatchNumber) : ''
@@ -11592,7 +11970,9 @@ function App() {
       ...profile,
       position: profile.position || getEmployeeRoleLabel(role, customEmployeeRoles),
     }
+    persistDelayRef.current = 0
     setEmployees((prev) => [...prev, employee])
+    return { ok: true, employee }
   }
 
   function handleAddEmployeeRole(label) {
@@ -13977,7 +14357,7 @@ function App() {
             Sign out
           </button>
           <p className="session-signed-name">{currentUser?.name ?? '—'}</p>
-          {isLeadershipTeamMember(currentUser) ? (
+          {employeeCanSignIn(currentUser, signInAccounts) ? (
             <p>
               <Link to="/account/password" onClick={() => setMenuOpen(false)}>
                 Change password
@@ -14056,11 +14436,28 @@ function App() {
           />
           <Route
             path="/account/password"
-            element={<LeadershipChangePasswordPage currentUser={currentUser} />}
+            element={
+              <LeadershipChangePasswordPage
+                currentUser={currentUser}
+                canSignIn={employeeCanSignIn(currentUser, signInAccounts)}
+              />
+            }
           />
           <Route
             path="/admin/sign-in-accounts"
-            element={<LeadershipAccountsPage currentUser={currentUser} />}
+            element={
+              <LeadershipAccountsPage
+                currentUser={currentUser}
+                employees={employees}
+                signInAccounts={signInAccounts}
+                canManageSignIn={canManageSignInAccounts(
+                  currentUser,
+                  currentUserDataEntryPermissions,
+                )}
+                onSignInGranted={handleSignInAccountGranted}
+                onSignInRemoved={handleSignInAccountRemoved}
+              />
+            }
           />
           <Route
             path="/employees/new"
@@ -14071,6 +14468,7 @@ function App() {
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
                 onAddEmployee={handleAddEmployee}
                 onAddEmployeeRole={handleAddEmployeeRole}
+                onSignInGranted={handleSignInAccountGranted}
                 roleOptions={listEmployeeRoleOptions(customEmployeeRoles)}
                 pagePermissionOverrides={pagePermissionOverrides}
                 dataEntryPermissionOverrides={dataEntryPermissionOverrides}
@@ -14087,6 +14485,7 @@ function App() {
               <EmployeeRecordPage
                 employees={employees}
                 customEmployeeRoles={customEmployeeRoles}
+                signInAccounts={signInAccounts}
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
                 dailyWageRates={getDailyWageRatesFromCompensation(compensationRules)}
@@ -14113,6 +14512,7 @@ function App() {
                 employees={employees}
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
+                signInAccounts={signInAccounts}
                 pagePermissionOverrides={pagePermissionOverrides}
                 dataEntryPermissionOverrides={dataEntryPermissionOverrides}
                 dailyWageRates={getDailyWageRatesFromCompensation(compensationRules)}
@@ -14121,6 +14521,7 @@ function App() {
                 onSaveEmployeePageAccess={handleSaveEmployeePageAccess}
                 onSaveEmployeeDataEntryPermissions={handleSaveEmployeeDataEntryPermissions}
                 onUpdateEmployeeProfile={handleUpdateEmployeeProfile}
+                onSignInGranted={handleSignInAccountGranted}
               />
             }
           />

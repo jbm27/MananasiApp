@@ -9,7 +9,11 @@ export default function AppNav({ allowedPages, isAdmin, dataEntryPermissions, on
   return (
     <nav>
       {APP_NAV.map((item) => {
-        if (item.adminOnly && !isAdmin) {
+        if (
+          item.adminOnly &&
+          !isAdmin &&
+          !(item.permission && dataEntryPermissions.has(item.permission))
+        ) {
           return null
         }
         if (item.page && !allowedPages.has(item.page)) {

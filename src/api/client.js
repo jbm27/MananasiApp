@@ -148,6 +148,42 @@ export async function changeLeadershipPassword({
   return parseJsonResponse(response)
 }
 
+export async function createSignInAccount({
+  actorEmployeeId,
+  actorPassword,
+  targetEmployeeId,
+  newPassword,
+  confirmPassword,
+}) {
+  const response = await fetch(`${API_BASE}/api/auth/leadership/grant`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      actorEmployeeId,
+      actorPassword,
+      targetEmployeeId,
+      newPassword,
+      confirmPassword,
+    }),
+  })
+  if (!response.ok) {
+    await parseErrorResponse(response, `Failed to create sign-in account (${response.status})`)
+  }
+  return parseJsonResponse(response)
+}
+
+export async function removeSignInAccount({ actorEmployeeId, actorPassword, targetEmployeeId }) {
+  const response = await fetch(`${API_BASE}/api/auth/leadership/revoke`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ actorEmployeeId, actorPassword, targetEmployeeId }),
+  })
+  if (!response.ok) {
+    await parseErrorResponse(response, `Failed to remove sign-in account (${response.status})`)
+  }
+  return parseJsonResponse(response)
+}
+
 export async function setLeadershipPassword({
   adminEmployeeId,
   adminPassword,

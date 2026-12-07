@@ -49,3 +49,9 @@ export async function setLeadershipPasswordHash(employeeId, hash) {
   hashes[employeeId] = hash
   await writePasswordRow(hashes)
 }
+
+export async function deleteLeadershipPasswordHash(employeeId) {
+  const hashes = await getLeadershipPasswordHashes()
+  delete hashes[employeeId]
+  await writePasswordRow(hashes)
+}

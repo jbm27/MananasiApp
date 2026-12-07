@@ -1,7 +1,9 @@
 import { Router } from 'express'
 import {
   changeLeadershipPasswordForUser,
+  grantSignInAccount,
   listLeadershipAccountsForAdmin,
+  revokeSignInAccount,
   setLeadershipPasswordForAdmin,
   verifyLeadershipLogin,
 } from '../services/leadershipAuth.js'
@@ -59,6 +61,33 @@ router.post('/set-password', async (req, res) => {
   } catch (error) {
     console.error('POST /api/auth/leadership/set-password failed:', error)
     res.status(500).json({ error: 'Failed to save password' })
+  }
+})
+
+router.post('/grant', async (req, res) => {
+  try {
+    const result = await grantSignInAccount(req.body ?? {})
+    if (!result.ok) {
+      const status = /not on the server yet/i.test(result.error) ? 404 : 403
+      return res.status(status).json({ error: result.error })
+    }
+    res.json({ ok: true, username: result.username, employeeId: result.employeeId })
+  } catch (error) {
+    console.error('POST /api/auth/leadership/grant failed:', error)
+    res.status(500).json({ error: 'Failed to create sign-in account' })
+  }
+})
+
+router.post('/revoke', async (req, res) => {
+  try {
+    const result = await revokeSignInAccount(req.body ?? {})
+    if (!result.ok) {
+      return res.status(403).json({ error: result.error })
+    }
+    res.json({ ok: true })
+  } catch (error) {
+    console.error('POST /api/auth/leadership/revoke failed:', error)
+    res.status(500).json({ error: 'Failed to remove sign-in account' })
   }
 })
 

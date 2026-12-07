@@ -1,6 +1,11 @@
 import { createHash } from 'crypto'
-import { getAppState } from '../stateStore.js'
 import {
+  getAppState,
+  grantSignInAccountRecord,
+  revokeSignInAccountRecord,
+} from '../stateStore.js'
+import {
+  deleteLeadershipPasswordHash,
   getLeadershipPasswordHashes,
   setLeadershipPasswordHash,
 } from './leadershipAuthStore.js'
@@ -28,7 +33,7 @@ export function sha256Hex(message) {
   return createHash('sha256').update(String(message)).digest('hex')
 }
 
-function isLeadershipTeamMember(employee) {
+function isBuiltInSignInMember(employee) {
   if (!employee || employee.role === 'inactive') {
     return false
   }
@@ -38,24 +43,64 @@ function isLeadershipTeamMember(employee) {
   return ['admin', 'harvesting-manager', 'production-manager', 'director'].includes(employee.role)
 }
 
-async function getEmployees() {
-  const state = await getAppState()
-  return Array.isArray(state?.data?.employees) ? state.data.employees : []
+function grantedSignInIds(data) {
+  const deleted = new Set(
+    (Array.isArray(data?.deletedEntityIds?.signInAccounts) ? data.deletedEntityIds.signInAccounts : []).map(
+      String,
+    ),
+  )
+  const rows = Array.isArray(data?.signInAccounts) ? data.signInAccounts : []
+  return new Set(
+    rows
+      .map((item) => String(item?.id ?? '').trim())
+      .filter((id) => id && !deleted.has(id)),
+  )
 }
 
-async function verifyMemberPassword(employeeId, password) {
-  const employees = await getEmployees()
-  const member = employees.find((employee) => employee.id === employeeId)
-  if (!member || !isLeadershipTeamMember(member)) {
-    return { ok: false, error: 'That account cannot change a leadership sign-in password.' }
+function canSignIn(employee, grantedIds) {
+  if (!employee || employee.role === 'inactive') {
+    return false
+  }
+  if (isBuiltInSignInMember(employee)) {
+    return true
+  }
+  return grantedIds.has(String(employee.id))
+}
+
+function actorMayManageSignIn(actor, data) {
+  if (!actor || actor.role === 'inactive' || actor.role === 'director') {
+    return false
+  }
+  if (actor.role === 'admin') {
+    return true
+  }
+  const override = data?.dataEntryPermissionOverrides?.[actor.id]
+  return Array.isArray(override) && override.includes('employee-sign-in')
+}
+
+async function loadAuthContext() {
+  const state = await getAppState()
+  const data = state?.data ?? {}
+  const employees = Array.isArray(data.employees) ? data.employees : []
+  return { data, employees, grantedIds: grantedSignInIds(data) }
+}
+
+async function verifyActorPassword(employeeId, password) {
+  const context = await loadAuthContext()
+  const member = context.employees.find((employee) => employee.id === employeeId)
+  if (!member || !canSignIn(member, context.grantedIds)) {
+    return { ok: false, error: 'That account cannot manage sign-in.' }
   }
 
   const hashes = await getLeadershipPasswordHashes()
   const storedHash = hashes[employeeId]
+  const builtIn = isBuiltInSignInMember(member)
   if (storedHash) {
     if (sha256Hex(password) !== storedHash) {
       return { ok: false, error: 'Current password is incorrect.' }
     }
+  } else if (!builtIn) {
+    return { ok: false, error: 'Set your own password before managing other accounts.' }
   } else if (String(password ?? '').trim() !== '') {
     return {
       ok: false,
@@ -63,7 +108,17 @@ async function verifyMemberPassword(employeeId, password) {
     }
   }
 
-  return { ok: true, member }
+  return { ok: true, member, ...context, hashes }
+}
+
+function assertPasswordPair(newPassword, confirmPassword) {
+  if (newPassword !== confirmPassword) {
+    return { ok: false, error: 'Passwords do not match.' }
+  }
+  if (String(newPassword ?? '').length < 6) {
+    return { ok: false, error: 'Use at least 6 characters.' }
+  }
+  return { ok: true }
 }
 
 export async function changeLeadershipPasswordForUser({
@@ -72,7 +127,7 @@ export async function changeLeadershipPasswordForUser({
   newPassword,
   confirmPassword,
 }) {
-  const actor = await verifyMemberPassword(employeeId, currentPassword)
+  const actor = await verifyActorPassword(employeeId, currentPassword)
   if (!actor.ok) {
     return actor
   }
@@ -93,15 +148,20 @@ export async function verifyLeadershipLogin(username, password) {
     return { ok: false, error: 'Enter your username.' }
   }
 
-  const employees = await getEmployees()
-  const leadership = employees.filter(isLeadershipTeamMember)
-  const member = leadership.find((employee) => buildLoginUsername(employee.name) === normalized)
+  const { employees, grantedIds } = await loadAuthContext()
+  const member = employees.find(
+    (employee) => canSignIn(employee, grantedIds) && buildLoginUsername(employee.name) === normalized,
+  )
   if (!member) {
     return { ok: false, error: 'That username was not found.' }
   }
 
   const hashes = await getLeadershipPasswordHashes()
   const storedHash = hashes[member.id]
+  const grantedOnly = grantedIds.has(String(member.id)) && !isBuiltInSignInMember(member)
+  if (grantedOnly && !storedHash) {
+    return { ok: false, error: 'No password has been saved for this account yet.' }
+  }
   if (storedHash) {
     const attempt = sha256Hex(password)
     if (attempt !== storedHash) {
@@ -125,43 +185,41 @@ export async function verifyLeadershipLogin(username, password) {
   }
 }
 
-async function verifyAdminActor(adminEmployeeId, adminPassword) {
-  const employees = await getEmployees()
-  const admin = employees.find((employee) => employee.id === adminEmployeeId)
-  if (!admin || admin.role !== 'admin') {
-    return { ok: false, error: 'Only an administrator can manage leadership sign-in accounts.' }
+async function verifySignInManager(actorEmployeeId, actorPassword) {
+  const actor = await verifyActorPassword(actorEmployeeId, actorPassword)
+  if (!actor.ok) {
+    return actor
   }
-
-  const hashes = await getLeadershipPasswordHashes()
-  const storedHash = hashes[admin.id]
-  if (storedHash) {
-    if (sha256Hex(adminPassword) !== storedHash) {
-      return { ok: false, error: 'Incorrect administrator password.' }
-    }
-  } else if (String(adminPassword ?? '').trim() !== '') {
-    return { ok: false, error: 'Administrator password is not set yet. Sign in with a blank password first.' }
+  if (!actorMayManageSignIn(actor.member, actor.data)) {
+    return { ok: false, error: 'You do not have permission to manage sign-in accounts.' }
   }
+  return actor
+}
 
-  return { ok: true, admin }
+function accountRow(employee, actor, grantedIds, hashes) {
+  const builtIn = isBuiltInSignInMember(employee)
+  const isAdmin = actor.role === 'admin'
+  return {
+    employeeId: employee.id,
+    name: employee.name,
+    username: buildLoginUsername(employee.name),
+    hasPassword: Boolean(hashes[employee.id]),
+    builtIn,
+    canSetPassword: isAdmin || !builtIn,
+    canRemove: !builtIn && grantedIds.has(String(employee.id)),
+  }
 }
 
 export async function listLeadershipAccountsForAdmin(adminEmployeeId, adminPassword) {
-  const actor = await verifyAdminActor(adminEmployeeId, adminPassword)
+  const actor = await verifySignInManager(adminEmployeeId, adminPassword)
   if (!actor.ok) {
     return actor
   }
 
-  const employees = await getEmployees()
-  const hashes = await getLeadershipPasswordHashes()
-  const accounts = employees
-    .filter(isLeadershipTeamMember)
+  const accounts = actor.employees
+    .filter((employee) => canSignIn(employee, actor.grantedIds))
     .sort(compareEmployeesByName)
-    .map((employee) => ({
-      employeeId: employee.id,
-      name: employee.name,
-      username: buildLoginUsername(employee.name),
-      hasPassword: Boolean(hashes[employee.id]),
-    }))
+    .map((employee) => accountRow(employee, actor.member, actor.grantedIds, actor.hashes))
 
   return { ok: true, accounts }
 }
@@ -173,23 +231,93 @@ export async function setLeadershipPasswordForAdmin({
   newPassword,
   confirmPassword,
 }) {
-  const actor = await verifyAdminActor(adminEmployeeId, adminPassword)
+  const actor = await verifySignInManager(adminEmployeeId, adminPassword)
   if (!actor.ok) {
     return actor
   }
 
-  const employees = await getEmployees()
-  const target = employees.find((employee) => employee.id === targetEmployeeId)
-  if (!target || !isLeadershipTeamMember(target)) {
-    return { ok: false, error: 'That person is not on the leadership team.' }
+  const target = actor.employees.find((employee) => employee.id === targetEmployeeId)
+  if (!target || !canSignIn(target, actor.grantedIds)) {
+    return { ok: false, error: 'That person does not have a sign-in account.' }
   }
-  if (newPassword !== confirmPassword) {
-    return { ok: false, error: 'Passwords do not match.' }
+  if (actor.member.role !== 'admin' && isBuiltInSignInMember(target)) {
+    return {
+      ok: false,
+      error: 'An administrator sets passwords for the original sign-in accounts.',
+    }
   }
-  if (String(newPassword).length < 6) {
-    return { ok: false, error: 'Use at least 6 characters.' }
+  const passwordCheck = assertPasswordPair(newPassword, confirmPassword)
+  if (!passwordCheck.ok) {
+    return passwordCheck
   }
 
   await setLeadershipPasswordHash(targetEmployeeId, sha256Hex(String(newPassword)))
+  return { ok: true }
+}
+
+export async function grantSignInAccount({
+  actorEmployeeId,
+  actorPassword,
+  targetEmployeeId,
+  newPassword,
+  confirmPassword,
+}) {
+  const actor = await verifySignInManager(actorEmployeeId, actorPassword)
+  if (!actor.ok) {
+    return actor
+  }
+
+  const target = actor.employees.find((employee) => employee.id === targetEmployeeId)
+  if (!target) {
+    return { ok: false, error: 'That employee is not on the server yet.' }
+  }
+  if (target.role === 'inactive') {
+    return { ok: false, error: 'An inactive employee cannot have a sign-in account.' }
+  }
+  if (canSignIn(target, actor.grantedIds)) {
+    return {
+      ok: false,
+      error: 'This person already has a sign-in account. Set a new password from the list.',
+    }
+  }
+  const username = buildLoginUsername(target.name)
+  if (!username) {
+    return { ok: false, error: 'This employee needs a name before a username can be created.' }
+  }
+  const taken = actor.employees.some(
+    (employee) =>
+      employee.id !== target.id &&
+      canSignIn(employee, actor.grantedIds) &&
+      buildLoginUsername(employee.name) === username,
+  )
+  if (taken) {
+    return {
+      ok: false,
+      error: `Another sign-in account already uses the username ${username}. Use a more specific employee name.`,
+    }
+  }
+  const passwordCheck = assertPasswordPair(newPassword, confirmPassword)
+  if (!passwordCheck.ok) {
+    return passwordCheck
+  }
+
+  await setLeadershipPasswordHash(target.id, sha256Hex(String(newPassword)))
+  await grantSignInAccountRecord(target.id)
+  return { ok: true, username, employeeId: target.id }
+}
+
+export async function revokeSignInAccount({ actorEmployeeId, actorPassword, targetEmployeeId }) {
+  const actor = await verifySignInManager(actorEmployeeId, actorPassword)
+  if (!actor.ok) {
+    return actor
+  }
+
+  const target = actor.employees.find((employee) => employee.id === targetEmployeeId)
+  if (!target || !actor.grantedIds.has(String(targetEmployeeId)) || isBuiltInSignInMember(target)) {
+    return { ok: false, error: 'That sign-in account cannot be removed here.' }
+  }
+
+  await deleteLeadershipPasswordHash(targetEmployeeId)
+  await revokeSignInAccountRecord(targetEmployeeId)
   return { ok: true }
 }

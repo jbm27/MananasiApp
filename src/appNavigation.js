@@ -27,7 +27,13 @@ export const APP_NAV = [
       { id: 'exceptions', label: 'Attendance exceptions', path: '/payroll/exceptions' },
     ],
   },
-  { id: 'sign-in', label: 'Sign-in accounts', path: '/admin/sign-in-accounts', adminOnly: true },
+  {
+    id: 'sign-in',
+    label: 'Sign-in accounts',
+    path: '/admin/sign-in-accounts',
+    adminOnly: true,
+    permission: 'employee-sign-in',
+  },
   {
     id: 'customers',
     label: 'Customers',

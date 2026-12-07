@@ -173,6 +173,60 @@ export async function replaceClockedInIds(clockedInIds) {
   )
 }
 
+/** Add a sign-in grant without bumping updated_at, so an open tab can still save. */
+export async function grantSignInAccountRecord(employeeId) {
+  const id = String(employeeId ?? '').trim()
+  if (!id) {
+    return
+  }
+  await getPool().query(
+    `UPDATE app_state
+     SET data = jsonb_set(
+       COALESCE(data, '{}'::jsonb),
+       '{signInAccounts}',
+       (
+         SELECT COALESCE(jsonb_agg(item), '[]'::jsonb)
+         FROM (
+           SELECT item
+           FROM jsonb_array_elements(COALESCE(data->'signInAccounts', '[]'::jsonb)) AS item
+           WHERE item->>'id' IS DISTINCT FROM $2
+           UNION ALL
+           SELECT jsonb_build_object('id', $2::text)
+         ) AS combined
+       ),
+       true
+     )
+     WHERE id = $1`,
+    [STATE_ID, id],
+  )
+}
+
+/** Remove a sign-in grant without bumping updated_at. */
+export async function revokeSignInAccountRecord(employeeId) {
+  const id = String(employeeId ?? '').trim()
+  if (!id) {
+    return
+  }
+  await getPool().query(
+    `UPDATE app_state
+     SET data = jsonb_set(
+       COALESCE(data, '{}'::jsonb),
+       '{signInAccounts}',
+       COALESCE(
+         (
+           SELECT jsonb_agg(item)
+           FROM jsonb_array_elements(COALESCE(data->'signInAccounts', '[]'::jsonb)) AS item
+           WHERE item->>'id' IS DISTINCT FROM $2
+         ),
+         '[]'::jsonb
+       ),
+       true
+     )
+     WHERE id = $1`,
+    [STATE_ID, id],
+  )
+}
+
 export async function stripLeaderPasswordHashes() {
   await getPool().query(
     `UPDATE app_state
