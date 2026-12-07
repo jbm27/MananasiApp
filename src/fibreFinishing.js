@@ -117,8 +117,7 @@ export function isPpurLooseStockCode(stockCode) {
 }
 
 export function isPurificationSourceStockCode(stockCode) {
-  const code = canonicalizeFibreStockCode(stockCode)
-  return isPpurLooseStockCode(code) || isUbrLooseStockCode(code)
+  return isPpurLooseStockCode(canonicalizeFibreStockCode(stockCode))
 }
 
 /** A bale still in baled stock. Received bales have been broken into PPUR. */
@@ -242,6 +241,10 @@ export function normalizePurificationReceipt(input, stockOption) {
   }
   const batchNumber =
     normalizeBatchNumber(stockOption.batchNumber) || batchFromTraceableStockCode(stockOption.stockCode)
+  const outputStockCode = ppurStockCode(batchNumber)
+  if (!isPpurLooseStockCode(outputStockCode)) {
+    return { error: 'This stock has no batch, so it cannot be received as PPUR.' }
+  }
   return {
     error: '',
     value: {
@@ -252,7 +255,7 @@ export function normalizePurificationReceipt(input, stockOption) {
       batchNumber,
       baleCount: baled ? baleCount : 0,
       quantityKg: baled ? 0 : roundKg(quantityKg),
-      outputStockCode: ppurStockCode(batchNumber),
+      outputStockCode,
     },
   }
 }
@@ -518,7 +521,8 @@ export function normalizePurificationProduction(input) {
   if (!(inputKg > 0)) {
     return { error: 'Enter the pre-purification fibre mass that went into the reactor.' }
   }
-  if (!isPurificationSourceStockCode(sourceStockCode)) {
+  const legacyUbr = Boolean(input?.allowLegacyUbr) && isUbrLooseStockCode(sourceStockCode)
+  if (!isPpurLooseStockCode(sourceStockCode) && !legacyUbr) {
     return { error: 'Select the pre-purification (PPUR) stock the fibre was taken from.' }
   }
   const roundedInput = roundKg(inputKg)

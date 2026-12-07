@@ -241,6 +241,11 @@ export function migrateFibreStockCodes(data) {
           migrateLooseStockRecord(record, ['sourceStockCode', 'outputStockCode']),
         )
       : data.cuttingRecords,
+    purificationReceipts: Array.isArray(data.purificationReceipts)
+      ? data.purificationReceipts.map((record) =>
+          migrateLooseStockRecord(record, ['sourceStockCode', 'outputStockCode']),
+        )
+      : data.purificationReceipts,
     stockCreations: Array.isArray(data.stockCreations)
       ? data.stockCreations.map((record) =>
           migrateLooseStockRecord(record, ['stockCode', 'sourceStockCode']),

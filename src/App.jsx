@@ -95,7 +95,6 @@ import {
 import { buildEmployeeIdMap } from './employeeWorkNumberAssignments.js'
 import { sanitizePersistedAppState } from './appStateSanitize.js'
 import {
-  brushingOutputCodes,
   buildBaleCode,
   buildBaleSeriesCode,
   buildStockCode,
@@ -107,6 +106,7 @@ import {
   restoreInvoiceFinalizeStock,
   buildStockMovements,
   computeAbsoluteStockCatalog,
+  computeLooseStockMap,
   createEmptyStockAllocation,
   filterStockOptionsForProduct,
   findStockOption,
@@ -124,9 +124,6 @@ import {
 import PurificationPage from './PurificationPage.jsx'
 import CardingPage from './CardingPage.jsx'
 import {
-  applyCuttingStock,
-  applyFinishingStock,
-  applyPurificationReceipts,
   balancesByStockCode,
   cardingLineStockDeltas,
   cuttingStockDeltas,
@@ -137,8 +134,8 @@ import {
   summarizeCutDashboard,
   findCardingShiftConflict,
   findPurificationRunConflict,
-  finishingRecordsForStockView,
   isBaleHeldInStock,
+  isUbrLooseStockCode,
   isTraditionalBaleSource,
   nextPurificationRunNumber,
   normalizeCardingLine,
@@ -7428,9 +7425,12 @@ function BrushingPage({
     .sort((a, b) => b.daysWorked - a.daysWorked)
 
   function calculateUbrUsedForDayStockCode(date, sourceStockCode) {
+    const code = canonicalizeFibreStockCode(sourceStockCode)
     return Number(
       brushingStockMovements
-        .filter((item) => item.date === date && item.sourceStockCode === sourceStockCode)
+        .filter(
+          (item) => item.date === date && canonicalizeFibreStockCode(item.sourceStockCode) === code,
+        )
         .reduce((sum, item) => sum + (item.type === 'issue' ? item.quantityKg : -item.quantityKg), 0)
         .toFixed(1),
     )
@@ -7460,7 +7460,7 @@ function BrushingPage({
       return
     }
     const movementBatch = movementStockCode.split('-').slice(0, 2).join('-')
-    onAddBrushingStockMovement({
+    const result = onAddBrushingStockMovement({
       date: movementDate,
       batchNumber: normalizeBatchNumber(movementBatch),
       sourceStockCode: movementStockCode,
@@ -7470,8 +7470,12 @@ function BrushingPage({
       recordedById: currentUser?.id ?? 'SYSTEM',
       recordedByName: currentUser?.name ?? 'System',
     })
+    if (result && result.ok === false) {
+      setEntryStatus(result.message)
+      return
+    }
     setMovementKg('')
-    setEntryStatus('Brushing stock movement saved.')
+    setEntryStatus(result?.message ?? 'Brushing stock movement saved.')
   }
 
   function handleAddDailyOutput(event) {
@@ -9134,46 +9138,6 @@ function StockPage({
   const canDeleteStockRecords = canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)
   const canCreateStockRecords = canCreateStock(currentUser, dataEntryPermissionOverrides, employees)
   const showAbsoluteStock = selectedBatchFilter === 'absolute'
-  const filteredDryingRecords =
-    showAbsoluteStock
-      ? dryingRecords
-      : selectedBatchFilter === 'all'
-      ? dryingRecords.filter((record) => record.weighedDate >= dateFrom && record.weighedDate <= dateTo)
-      : dryingRecords.filter(
-          (record) => normalizeBatchNumber(record.batchNumber) === selectedBatchFilter,
-        )
-  const filteredBrushingMovements =
-    showAbsoluteStock
-      ? brushingStockMovements
-      : selectedBatchFilter === 'all'
-      ? brushingStockMovements.filter((item) => item.date >= dateFrom && item.date <= dateTo)
-      : brushingStockMovements.filter(
-          (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
-        )
-  const filteredBrushingDailyRecords =
-    showAbsoluteStock
-      ? brushingDailyRecords
-      : selectedBatchFilter === 'all'
-      ? brushingDailyRecords.filter((item) => item.date >= dateFrom && item.date <= dateTo)
-      : brushingDailyRecords.filter(
-          (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
-        )
-  const filteredFinishing = finishingRecordsForStockView({
-    purificationRuns,
-    cardingShifts,
-    showAbsoluteStock,
-    selectedBatchFilter,
-    dateFrom,
-    dateTo,
-  })
-  const cuttingRecordList = cuttingRecords ?? []
-  const filteredCuttingRecords = showAbsoluteStock
-    ? cuttingRecordList
-    : selectedBatchFilter === 'all'
-      ? cuttingRecordList.filter((item) => item.date >= dateFrom && item.date <= dateTo)
-      : cuttingRecordList.filter(
-          (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
-        )
   const stockCreationList = stockCreations ?? []
   const filteredStockCreations = showAbsoluteStock
     ? stockCreationList
@@ -9182,109 +9146,39 @@ function StockPage({
       : stockCreationList.filter(
           (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
         )
-  const receiptRecords = purificationReceipts ?? []
-  const filteredReceipts = showAbsoluteStock
-    ? receiptRecords
-    : selectedBatchFilter === 'all'
-      ? receiptRecords.filter((item) => item.date >= dateFrom && item.date <= dateTo)
-      : receiptRecords.filter(
-          (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
-        )
-  const filteredBalingRecords =
-    showAbsoluteStock
-      ? balingRecords
-      : selectedBatchFilter === 'all'
-      ? balingRecords.filter((item) => item.date >= dateFrom && item.date <= dateTo)
-      : balingRecords.filter((item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter)
-  const filteredSilageRecords =
-    showAbsoluteStock
-      ? silageRecords
-      : selectedBatchFilter === 'all'
-      ? silageRecords.filter((item) => item.date >= dateFrom && item.date <= dateTo)
-      : silageRecords.filter((item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter)
+  const heldBales = (balingRecords ?? []).filter(isBaleHeldInStock)
+  const batchScoped = (rows) =>
+    showAbsoluteStock || selectedBatchFilter === 'all'
+      ? rows
+      : rows.filter((row) => normalizeBatchNumber(row.batchNumber) === selectedBatchFilter)
 
-  const stockMap = {}
-  filteredDryingRecords.forEach((record) => {
-    const code = buildStockCode(record.batchNumber, record.machine, 'UBR')
-    if (!stockMap[code]) {
-      stockMap[code] = { stockCode: code, batchNumber: normalizeBatchNumber(record.batchNumber), totalKg: 0, movements: 0 }
-    }
-    stockMap[code].totalKg += record.totalDriedKg
-    stockMap[code].movements += 1
+  const stockMap = computeLooseStockMap({
+    dryingRecords,
+    brushingStockMovements,
+    brushingDailyRecords,
+    balingRecords,
+    invoiceStockIssues,
+    purificationRuns,
+    cardingShifts,
+    purificationReceipts,
+    cuttingRecords,
+    stockCreations,
+    countMovements: true,
   })
-  filteredBrushingMovements.forEach((item) => {
-    const code = canonicalizeFibreStockCode(item.sourceStockCode)
-    if (!stockMap[code]) {
-      stockMap[code] = { stockCode: code, batchNumber: normalizeBatchNumber(item.batchNumber), totalKg: 0, movements: 0 }
-    }
-    stockMap[code].totalKg += item.type === 'issue' ? -item.quantityKg : item.quantityKg
-    stockMap[code].movements += 1
-  })
-  filteredBrushingDailyRecords.forEach((item) => {
-    const { brs: brsCode, tow: towCode } = brushingOutputCodes(item.sourceStockCode)
-    if (!stockMap[brsCode]) {
-      stockMap[brsCode] = { stockCode: brsCode, batchNumber: normalizeBatchNumber(item.batchNumber), totalKg: 0, movements: 0 }
-    }
-    if (!stockMap[towCode]) {
-      stockMap[towCode] = { stockCode: towCode, batchNumber: normalizeBatchNumber(item.batchNumber), totalKg: 0, movements: 0 }
-    }
-    stockMap[brsCode].totalKg += item.brsKg
-    stockMap[brsCode].movements += 1
-    stockMap[towCode].totalKg += item.towKg
-    stockMap[towCode].movements += 1
-  })
-  filteredBalingRecords.forEach((item) => {
-    const sourceCode = canonicalizeFibreStockCode(item.sourceStockCode)
-    if (!stockMap[sourceCode]) {
-      stockMap[sourceCode] = {
-        stockCode: sourceCode,
-        batchNumber: normalizeBatchNumber(item.batchNumber),
-        totalKg: 0,
-        movements: 0,
-      }
-    }
-    if (!item.stockCreationId) {
-      stockMap[sourceCode].totalKg -= item.baleWeightKg
-      stockMap[sourceCode].movements += 1
-    }
-  })
-  applyPurificationReceipts(stockMap, filteredReceipts, { countMovements: true })
-  applyCuttingStock(stockMap, filteredCuttingRecords, { countMovements: true })
-  applyFinishingStock(
-    stockMap,
-    filteredFinishing.purificationRuns,
-    filteredFinishing.cardingShifts,
-    { countMovements: true },
+
+  const looseStockRows = batchScoped(
+    Object.values(stockMap)
+      .map((item) => ({
+        ...item,
+        totalKg: Number(item.totalKg.toFixed(1)),
+        stockForm: 'Loose',
+        quantityLabel: null,
+      }))
+      .filter((item) => item.totalKg > 0),
   )
-  applyStockCreations(stockMap, filteredStockCreations, { countMovements: true })
-  invoiceStockIssues.forEach((issue) => {
-    if (issue.stockForm === 'Carded') {
-      return
-    }
-    const code = canonicalizeFibreStockCode(issue.stockCode)
-    if (!stockMap[code]) {
-      stockMap[code] = {
-        stockCode: code,
-        batchNumber: normalizeBatchNumber(issue.batchNumber ?? code.split('-').slice(0, 2).join('-')),
-        totalKg: 0,
-        movements: 0,
-      }
-    }
-    stockMap[code].totalKg -= issue.quantityKg
-    stockMap[code].movements += 1
-  })
 
-  const looseStockRows = Object.values(stockMap)
-    .map((item) => ({
-      ...item,
-      totalKg: Number(item.totalKg.toFixed(1)),
-      stockForm: 'Loose',
-      quantityLabel: null,
-    }))
-    .filter((item) => item.totalKg > 0)
-
-  const baledStockRows = Object.values(
-    filteredBalingRecords.filter(isBaleHeldInStock).reduce((map, item) => {
+  const baledStockRows = batchScoped(Object.values(
+    heldBales.reduce((map, item) => {
       const seriesCode = canonicalizeFibreStockCode(item.baleSeriesCode)
       if (!map[seriesCode]) {
         map[seriesCode] = {
@@ -9302,10 +9196,10 @@ function StockPage({
   ).map((item) => ({
     ...item,
     totalKg: Number(item.totalKg.toFixed(1)),
-  }))
+  })))
 
-  const silageStockRows = Object.values(
-    filteredSilageRecords.reduce((map, item) => {
+  const silageStockRows = batchScoped(Object.values(
+    (silageRecords ?? []).reduce((map, item) => {
       const seriesCode = getSilageBagSeriesCode(item)
       if (!map[seriesCode]) {
         map[seriesCode] = {
@@ -9323,13 +9217,13 @@ function StockPage({
   ).map((item) => ({
     ...item,
     totalKg: Number(item.totalKg.toFixed(1)),
-  }))
+  })))
 
-  const cardedStockRows = collectCardedStockRows(
-    filteredFinishing.cardingShifts,
+  const cardedStockRows = batchScoped(collectCardedStockRows(
+    cardingShifts,
     invoiceStockIssues,
-    filteredStockCreations,
-  )
+    stockCreations,
+  ))
   const stockFormOrder = { Loose: 0, Baled: 1, Carded: 2, Silage: 3 }
   const stockRows = [...looseStockRows, ...baledStockRows, ...cardedStockRows, ...silageStockRows].sort((a, b) => {
     const formDiff = stockFormOrder[a.stockForm] - stockFormOrder[b.stockForm]
@@ -9408,7 +9302,7 @@ function StockPage({
       return
     }
 
-    const records = filteredBalingRecords
+    const records = balingRecords
       .filter(
         (record) =>
           isBaleHeldInStock(record) &&
@@ -9446,7 +9340,7 @@ function StockPage({
       return
     }
 
-    const records = filteredSilageRecords
+    const records = silageRecords
       .filter((record) => getSilageBagSeriesCode(record) === seriesCode)
       .filter((record) => {
         const serial = getSilageRecordSerial(record)
@@ -9515,13 +9409,13 @@ function StockPage({
 
     const matchingRecords =
       row.stockForm === 'Silage'
-        ? filteredSilageRecords
+        ? silageRecords
             .filter((record) => getSilageBagSeriesCode(record) === row.stockCode)
             .filter((record) => {
               const serial = getSilageRecordSerial(record)
               return serial >= start && serial <= end
             })
-        : filteredBalingRecords
+        : balingRecords
             .filter(
               (record) =>
                 isBaleHeldInStock(record) &&
@@ -9644,7 +9538,9 @@ function StockPage({
         ))}
       </div>
       <p className="inline-hint">
-        Totals follow the batch filter. Absolute stock is the all-time quantity still on hand.
+        Quantities are the fibre still on hand, from the whole history. Choosing a date range
+        filters the movement list only, so fibre received or weighed outside those dates stays in
+        stock. Choose a batch to limit the table to that batch.
       </p>
       <p>
         Loose stock codes (for example 2026-024-BRS) show fibre not yet baled. Fibre from every
@@ -9669,8 +9565,8 @@ function StockPage({
             value={selectedBatchFilter}
             onChange={(event) => onSelectedBatchFilterChange(event.target.value)}
           >
-            <option value="absolute">Absolute stock (all-time)</option>
-            <option value="all">Date filtered stock</option>
+            <option value="absolute">All stock on hand</option>
+            <option value="all">Movements in the date range</option>
             {availableBatches.map((batch) => (
               <option key={batch} value={batch}>
                 {batch}
@@ -11530,78 +11426,17 @@ function App() {
     return sorted
   }, [activeBatchNumber, records, haulageTrips, decorticationRecords, silageRecords])
   const availableLooseStockOptions = useMemo(() => {
-    const stockMap = {}
-    dryingRecords.forEach((record) => {
-      const code = buildStockCode(record.batchNumber, record.machine, 'UBR')
-      if (!stockMap[code]) {
-        stockMap[code] = {
-          stockCode: code,
-          batchNumber: normalizeBatchNumber(record.batchNumber),
-          totalKg: 0,
-        }
-      }
-      stockMap[code].totalKg += record.totalDriedKg
-    })
-    brushingStockMovements.forEach((item) => {
-      const code = canonicalizeFibreStockCode(item.sourceStockCode)
-      if (!stockMap[code]) {
-        stockMap[code] = {
-          stockCode: code,
-          batchNumber: normalizeBatchNumber(item.batchNumber),
-          totalKg: 0,
-        }
-      }
-      stockMap[code].totalKg += item.type === 'issue' ? -item.quantityKg : item.quantityKg
-    })
-    brushingDailyRecords.forEach((item) => {
-      const { brs: brsCode, tow: towCode } = brushingOutputCodes(item.sourceStockCode)
-      if (!stockMap[brsCode]) {
-        stockMap[brsCode] = {
-          stockCode: brsCode,
-          batchNumber: normalizeBatchNumber(item.batchNumber),
-          totalKg: 0,
-        }
-      }
-      if (!stockMap[towCode]) {
-        stockMap[towCode] = {
-          stockCode: towCode,
-          batchNumber: normalizeBatchNumber(item.batchNumber),
-          totalKg: 0,
-        }
-      }
-      stockMap[brsCode].totalKg += item.brsKg
-      stockMap[towCode].totalKg += item.towKg
-    })
-    balingRecords.forEach((item) => {
-      const code = canonicalizeFibreStockCode(item.sourceStockCode)
-      if (!stockMap[code]) {
-        stockMap[code] = {
-          stockCode: code,
-          batchNumber: normalizeBatchNumber(item.batchNumber),
-          totalKg: 0,
-        }
-      }
-      if (!item.stockCreationId) {
-        stockMap[code].totalKg -= item.baleWeightKg
-      }
-    })
-    applyPurificationReceipts(stockMap, purificationReceipts)
-    applyCuttingStock(stockMap, cuttingRecords)
-    applyFinishingStock(stockMap, purificationRuns, cardingShifts)
-    applyStockCreations(stockMap, stockCreations)
-    invoiceStockIssues.forEach((issue) => {
-      if (issue.stockForm === 'Carded') {
-        return
-      }
-      const code = canonicalizeFibreStockCode(issue.stockCode)
-      if (!stockMap[code]) {
-        stockMap[code] = {
-          stockCode: code,
-          batchNumber: normalizeBatchNumber(issue.batchNumber ?? code.split('-').slice(0, 2).join('-')),
-          totalKg: 0,
-        }
-      }
-      stockMap[code].totalKg -= issue.quantityKg
+    const stockMap = computeLooseStockMap({
+      dryingRecords,
+      brushingStockMovements,
+      brushingDailyRecords,
+      balingRecords,
+      invoiceStockIssues,
+      purificationRuns,
+      cardingShifts,
+      purificationReceipts,
+      cuttingRecords,
+      stockCreations,
     })
     return Object.values(stockMap)
       .map((item) => ({ ...item, totalKg: Number(item.totalKg.toFixed(1)) }))
@@ -12624,11 +12459,42 @@ function App() {
   }
 
   function handleAddBrushingStockMovement(input) {
-    setBrushingStockMovements((prev) => [{ id: `BRM-${Date.now()}`, ...input }, ...prev])
+    const sourceStockCode = canonicalizeFibreStockCode(input.sourceStockCode)
+    const quantityKg = Number(input.quantityKg) || 0
+    if (!sourceStockCode || !(quantityKg > 0)) {
+      return { ok: false, message: 'Enter the UBR stock and a quantity greater than zero.' }
+    }
+    if (input.type === 'issue') {
+      const shortfall = describeStockShortfall(balancesByStockCode(availableLooseStockOptions), [
+        { code: sourceStockCode, delta: -quantityKg },
+      ])
+      if (shortfall) {
+        return { ok: false, message: shortfall }
+      }
+    }
+    setBrushingStockMovements((prev) => [
+      {
+        id: `BRM-${Date.now()}`,
+        ...input,
+        sourceStockCode,
+        quantityKg,
+        batchNumber: normalizeBatchNumber(input.batchNumber),
+      },
+      ...prev,
+    ])
+    return { ok: true, message: 'Brushing stock movement saved.' }
   }
 
   function handleAddBrushingDailyRecord(input) {
-    setBrushingDailyRecords((prev) => [{ id: `BRD-${Date.now()}`, ...input }, ...prev])
+    setBrushingDailyRecords((prev) => [
+      {
+        id: `BRD-${Date.now()}`,
+        ...input,
+        sourceStockCode: canonicalizeFibreStockCode(input.sourceStockCode),
+        batchNumber: normalizeBatchNumber(input.batchNumber),
+      },
+      ...prev,
+    ])
   }
 
   function namedFinishingTeam(supervisorId, memberIds) {
@@ -12666,8 +12532,14 @@ function App() {
     if (input.id && !existing) {
       return { ok: false, message: 'Purification run could not be found.' }
     }
+    const sameLegacyUbr =
+      existing &&
+      isUbrLooseStockCode(existing.sourceStockCode) &&
+      canonicalizeFibreStockCode(input.sourceStockCode) ===
+        canonicalizeFibreStockCode(existing.sourceStockCode)
     const production = normalizePurificationProduction({
       ...input,
+      allowLegacyUbr: sameLegacyUbr,
       outputKg:
         input.outputKg === undefined || input.outputKg === null
           ? (existing?.outputKg ?? '')
@@ -12750,6 +12622,7 @@ function App() {
       inputKg: existing.inputKg,
       outputKg: input.outputKg,
       waterLitres: existing.waterLitres,
+      allowLegacyUbr: isUbrLooseStockCode(existing.sourceStockCode),
     })
     if (production.error) {
       return { ok: false, message: production.error }
@@ -12858,7 +12731,14 @@ function App() {
       }
       brokenBaleIds = plan.baleIds
       normalized.value.quantityKg = plan.quantityKg
-    } else {
+    }
+    if (!(Number(normalized.value.quantityKg) > 0)) {
+      return {
+        ok: false,
+        message: 'The fibre received has no weight, so it was not added to PPUR stock.',
+      }
+    }
+    if (normalized.value.sourceStockForm !== 'Baled') {
       const shortfall = describeStockShortfall(balancesByStockCode(availableLooseStockOptions), [
         { code: normalized.value.sourceStockCode, delta: -normalized.value.quantityKg },
       ])
@@ -12888,7 +12768,7 @@ function App() {
         : ''
     return {
       ok: true,
-      message: `Received ${receipt.quantityKg} kg into ${receipt.outputStockCode}.${brokenNote}`,
+      message: `Received ${receipt.quantityKg} kg into ${receipt.outputStockCode}. It is now loose PPUR stock.${brokenNote}`,
     }
   }
 
