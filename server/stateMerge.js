@@ -28,6 +28,7 @@ export const MERGE_BY_ID_KEYS = [
   'leaveRecords',
   'overUnderTimeRecords',
   'publicHolidays',
+  'customEmployeeRoles',
 ]
 
 /** Object maps merged by shallow key-union (incoming overwrites). */

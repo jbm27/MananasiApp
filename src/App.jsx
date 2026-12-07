@@ -781,8 +781,46 @@ const employeeRoleOptions = [
   { value: 'admin', label: 'Admin' },
 ]
 
-function getEmployeeRoleLabel(role) {
-  return employeeRoleOptions.find((item) => item.value === role)?.label ?? 'Supervisor'
+function roleSlug(label) {
+  return String(label ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
+}
+
+function listEmployeeRoleOptions(customRoles = []) {
+  const seen = new Set(employeeRoleOptions.map((option) => option.value))
+  const extras = []
+  for (const role of customRoles ?? []) {
+    const value = String(role?.value ?? role?.id ?? '').trim()
+    const label = String(role?.label ?? '').trim()
+    if (!value || !label || seen.has(value)) {
+      continue
+    }
+    seen.add(value)
+    extras.push({ value, label })
+  }
+  extras.sort((left, right) => left.label.localeCompare(right.label))
+  return [...employeeRoleOptions, ...extras]
+}
+
+function getEmployeeRoleLabel(role, customRoles = []) {
+  const match = listEmployeeRoleOptions(customRoles).find((item) => item.value === role)
+  if (match) {
+    return match.label
+  }
+  const text = String(role ?? '').trim()
+  if (!text) {
+    return 'Supervisor'
+  }
+  return text
+    .split('-')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
 }
 
 function getEmployeePermissionSummary(role) {
@@ -3494,6 +3532,8 @@ function AddEmployeePage({
   currentUser,
   currentUserDataEntryPermissions,
   onAddEmployee,
+  onAddEmployeeRole,
+  roleOptions = employeeRoleOptions,
   pagePermissionOverrides,
   dataEntryPermissionOverrides,
   onSaveEmployeePageAccess,
@@ -3503,6 +3543,8 @@ function AddEmployeePage({
 }) {
   const navigate = useNavigate()
   const [role, setRole] = useState('harvester')
+  const [newRoleName, setNewRoleName] = useState('')
+  const [roleStatus, setRoleStatus] = useState('')
   const canAddEmployees = currentUserDataEntryPermissions.has('employee-add')
   const nextWorkNo = useMemo(
     () => (role === 'director' ? nextDirectorWorkNumber(employees) : nextEmployeeWorkNumber(employees)),
@@ -3513,6 +3555,15 @@ function AddEmployeePage({
     [nextWorkNo, role],
   )
 
+  function handleAddRole() {
+    const result = onAddEmployeeRole?.(newRoleName)
+    setRoleStatus(result?.message ?? 'Could not add that role.')
+    if (result?.ok && result.value) {
+      setRole(result.value)
+      setNewRoleName('')
+    }
+  }
+
   function handleProfileSubmit(profile) {
     if (!profile.name?.trim() || !canAddEmployees) {
       return
@@ -3520,7 +3571,10 @@ function AddEmployeePage({
     onAddEmployee({
       ...profile,
       role,
-      position: profile.position || getEmployeeRoleLabel(role),
+      position:
+        profile.position ||
+        roleOptions.find((option) => option.value === role)?.label ||
+        getEmployeeRoleLabel(role),
     })
     navigate(profile.id ? `/employees/${profile.id}` : '/attendance')
   }
@@ -3551,13 +3605,41 @@ function AddEmployeePage({
               onChange={(event) => setRole(event.target.value)}
               disabled={!canAddEmployees}
             >
-              {employeeRoleOptions.map((option) => (
+              {roleOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
               ))}
             </select>
           </label>
+          <form
+            className="form-grid"
+            onSubmit={(event) => {
+              event.preventDefault()
+              handleAddRole()
+            }}
+          >
+            <label>
+              New role
+              <input
+                value={newRoleName}
+                onChange={(event) => setNewRoleName(event.target.value)}
+                placeholder="Role name"
+                disabled={!canAddEmployees}
+              />
+            </label>
+            <div className="record-edit-actions">
+              <button type="submit" disabled={!canAddEmployees || !newRoleName.trim()}>
+                Add role
+              </button>
+            </div>
+          </form>
+          {roleStatus ? <p className="inline-hint">{roleStatus}</p> : null}
+          <p className="inline-hint">
+            A new role is added to this list and to the attendance register. Page access can be
+            granted afterwards. Seasonal and supplementary staff on a new role are paid the general
+            factory daily rate.
+          </p>
         </article>
         <article className="card">
           <h3>Employee database details</h3>
@@ -3588,6 +3670,7 @@ function AddEmployeePage({
 
 function EmployeeRecordPage({
   employees,
+  customEmployeeRoles = [],
   currentUser,
   currentUserDataEntryPermissions,
   dailyWageRates,
@@ -4089,7 +4172,7 @@ function EmployeeRecordPage({
             <strong>Work No / scanner ID:</strong> <code>{employee.id}</code>
           </p>
           <p>
-            <strong>Role:</strong> {getEmployeeRoleLabel(employee.role)}
+            <strong>Role:</strong> {getEmployeeRoleLabel(employee.role, customEmployeeRoles)}
           </p>
           <p>
             <strong>Contract:</strong> {getContractTypeLabel(employee.contractType)}
@@ -4241,6 +4324,7 @@ function EmployeeProfileEditor({
   roleValue,
   onRoleChange,
   dailyWageRates,
+  roleOptions = employeeRoleOptions,
 }) {
   const [permanentContract, setPermanentContract] = useState(() =>
     isPermanentContractEnd(employee.contractEndDate),
@@ -4317,7 +4401,7 @@ function EmployeeProfileEditor({
             onChange={(event) => onRoleChange?.(event.target.value)}
             disabled={!canEdit}
           >
-            {employeeRoleOptions.map((option) => (
+            {roleOptions.map((option) => (
               <option key={option.value} value={option.value}>
                 {formatEmployeeRoleOptionLabel(option.label, employee, option.value, dailyWageRates)}
               </option>
@@ -4505,6 +4589,7 @@ function EmployeeEditPage({
   pagePermissionOverrides,
   dataEntryPermissionOverrides,
   dailyWageRates,
+  roleOptions = employeeRoleOptions,
   onUpdateEmployeeRole,
   onSaveEmployeePageAccess,
   onSaveEmployeeDataEntryPermissions,
@@ -4663,7 +4748,7 @@ function EmployeeEditPage({
                 disabled={!canEditRole}
                 onChange={(event) => setDraftRole(event.target.value)}
               >
-                {employeeRoleOptions.map((option) => (
+                {roleOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {formatEmployeeRoleOptionLabel(option.label, employee, option.value, dailyWageRates)}
                   </option>
@@ -4722,6 +4807,7 @@ function EmployeeEditPage({
             roleValue={draftRole}
             onRoleChange={setDraftRole}
             dailyWageRates={dailyWageRates}
+            roleOptions={roleOptions}
             onSubmit={handleSaveEmployeeDetails}
           />
           {detailsSaveNote ? <p className="inline-hint">{detailsSaveNote}</p> : null}
@@ -10999,6 +11085,9 @@ function hydrateAppState(data, setters) {
   if (Array.isArray(hydratedData.employees)) {
     setters.setEmployees(hydratedData.employees)
   }
+  if (Array.isArray(hydratedData.customEmployeeRoles)) {
+    setters.setCustomEmployeeRoles(hydratedData.customEmployeeRoles)
+  }
   if (Array.isArray(hydratedData.customers)) setters.setCustomers(hydratedData.customers)
   if (typeof hydratedData.activeBatchNumber === 'string') {
     setters.setActiveBatchNumber(normalizeBatchNumber(hydratedData.activeBatchNumber))
@@ -11133,6 +11222,7 @@ function App() {
   const persistDelayRef = useRef(900)
   const today = new Date().toISOString().slice(0, 10)
   const [employees, setEmployees] = useState(() => [...mananasiStaffEmployees])
+  const [customEmployeeRoles, setCustomEmployeeRoles] = useState([])
   const [customers, setCustomers] = useState([])
   const [activeBatchNumber, setActiveBatchNumber] = useState('')
   const [clockedInIds, setClockedInIds] = useState([])
@@ -11214,6 +11304,7 @@ function App() {
     }
     hydrateAppState(initialData, {
       setEmployees,
+      setCustomEmployeeRoles,
       setCustomers,
       setActiveBatchNumber,
       setClockedInIds,
@@ -11269,6 +11360,7 @@ function App() {
         mergeOpeningStockRecords({
         version: 1,
         employees,
+        customEmployeeRoles,
         customers,
         activeBatchNumber,
         records,
@@ -11311,6 +11403,7 @@ function App() {
       ),
     [
       employees,
+      customEmployeeRoles,
       customers,
       activeBatchNumber,
       records,
@@ -11495,9 +11588,38 @@ function App() {
       role,
       roleHistory: [{ effectiveDate: toKenyaDateString(new Date()), role }],
       ...profile,
-      position: profile.position || getEmployeeRoleLabel(role),
+      position: profile.position || getEmployeeRoleLabel(role, customEmployeeRoles),
     }
     setEmployees((prev) => [...prev, employee])
+  }
+
+  function handleAddEmployeeRole(label) {
+    const permissions = currentUser
+      ? getEffectiveDataEntryPermissions(
+          currentUser.id,
+          dataEntryPermissionOverrides,
+          employees,
+        )
+      : new Set()
+    if (!permissions.has('employee-add')) {
+      return { ok: false, message: 'You do not have permission to add a role.' }
+    }
+    const name = String(label ?? '').trim().replace(/\s+/g, ' ')
+    if (name.length < 2) {
+      return { ok: false, message: 'Enter the name of the new role.' }
+    }
+    const value = roleSlug(name)
+    if (value.length < 2) {
+      return { ok: false, message: 'Use letters or numbers in the role name.' }
+    }
+    const existing = listEmployeeRoleOptions(customEmployeeRoles).find(
+      (option) => option.value === value || option.label.toLowerCase() === name.toLowerCase(),
+    )
+    if (existing) {
+      return { ok: true, value: existing.value, message: `${existing.label} is already on the list.` }
+    }
+    setCustomEmployeeRoles((prev) => [...prev, { id: value, value, label: name }])
+    return { ok: true, value, message: `${name} has been added to the role list.` }
   }
 
   function handleUpdateEmployeeRole(employeeId, role) {
@@ -11524,19 +11646,19 @@ function App() {
         if (item.id !== employeeId) {
           return item
         }
-        const oldRoleLabel = getEmployeeRoleLabel(item.role)
+        const oldRoleLabel = getEmployeeRoleLabel(item.role, customEmployeeRoles)
         const next = {
           ...item,
           role,
           roleHistory: appendEmployeeRoleHistory(item, role),
         }
         if (!item.position || item.position === oldRoleLabel) {
-          next.position = getEmployeeRoleLabel(role)
+          next.position = getEmployeeRoleLabel(role, customEmployeeRoles)
         }
         return next
       }),
     )
-    return { ok: true, message: `${employee.name} is now ${getEmployeeRoleLabel(role)}.` }
+    return { ok: true, message: `${employee.name} is now ${getEmployeeRoleLabel(role, customEmployeeRoles)}.` }
   }
 
   function handleUpdateDailyWageRate(rateKey, amountKes) {
@@ -11586,14 +11708,14 @@ function App() {
         }
         const next = { ...employee, ...profile }
         if (profile.role && profile.role !== employee.role) {
-          const oldRoleLabel = getEmployeeRoleLabel(employee.role)
+          const oldRoleLabel = getEmployeeRoleLabel(employee.role, customEmployeeRoles)
           next.roleHistory = appendEmployeeRoleHistory(employee, profile.role)
           if (
             !profile.position ||
             profile.position === oldRoleLabel ||
             employee.position === oldRoleLabel
           ) {
-            next.position = getEmployeeRoleLabel(profile.role)
+            next.position = getEmployeeRoleLabel(profile.role, customEmployeeRoles)
           }
         }
         return next
@@ -13900,7 +14022,7 @@ function App() {
                 attendanceRefreshing={attendanceRefreshing}
                 dateFrom={harvestingDateFrom}
                 dateTo={harvestingDateTo}
-                getRoleLabel={getEmployeeRoleLabel}
+                getRoleLabel={(role) => getEmployeeRoleLabel(role, customEmployeeRoles)}
                 leaveRecords={leaveRecords}
                 overUnderTimeRecords={overUnderTimeRecords}
                 publicHolidays={publicHolidays}
@@ -13915,7 +14037,7 @@ function App() {
                 readOnly={readOnlyMode}
                 canAddEmployee={currentUserDataEntryPermissions.has('employee-add')}
                 canOpenEmployeeRecord={allowedPages.has('employees')}
-                roleOptions={employeeRoleOptions}
+                roleOptions={listEmployeeRoleOptions(customEmployeeRoles)}
                 onUpdateEmployeeRole={handleUpdateEmployeeRole}
                 canEditEmployeeRole={(employee) =>
                   canEditEmployeeRoleForEmployee(currentUserDataEntryPermissions, employee)
@@ -13942,6 +14064,8 @@ function App() {
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
                 onAddEmployee={handleAddEmployee}
+                onAddEmployeeRole={handleAddEmployeeRole}
+                roleOptions={listEmployeeRoleOptions(customEmployeeRoles)}
                 pagePermissionOverrides={pagePermissionOverrides}
                 dataEntryPermissionOverrides={dataEntryPermissionOverrides}
                 onSaveEmployeePageAccess={handleSaveEmployeePageAccess}
@@ -13956,6 +14080,7 @@ function App() {
             element={
               <EmployeeRecordPage
                 employees={employees}
+                customEmployeeRoles={customEmployeeRoles}
                 currentUser={currentUser}
                 currentUserDataEntryPermissions={currentUserDataEntryPermissions}
                 dailyWageRates={getDailyWageRatesFromCompensation(compensationRules)}
@@ -13985,6 +14110,7 @@ function App() {
                 pagePermissionOverrides={pagePermissionOverrides}
                 dataEntryPermissionOverrides={dataEntryPermissionOverrides}
                 dailyWageRates={getDailyWageRatesFromCompensation(compensationRules)}
+                roleOptions={listEmployeeRoleOptions(customEmployeeRoles)}
                 onUpdateEmployeeRole={handleUpdateEmployeeRole}
                 onSaveEmployeePageAccess={handleSaveEmployeePageAccess}
                 onSaveEmployeeDataEntryPermissions={handleSaveEmployeeDataEntryPermissions}
