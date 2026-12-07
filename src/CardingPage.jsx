@@ -138,21 +138,40 @@ export default function CardingPage({
     )
     .sort(compareEmployeesByName)
 
-  const filteredShifts = (
-    selectedBatchFilter === 'all'
-      ? cardingShifts.filter((shift) => shift.date >= dateFrom && shift.date <= dateTo)
-      : cardingShifts.filter((shift) =>
-          (shift.lines ?? []).some(
-            (line) => normalizeBatchNumber(line.batchNumber) === selectedBatchFilter,
-          ),
-        )
-  )
-    .slice()
-    .sort((a, b) =>
+  const shiftNeedsOutput = (shift) =>
+    !(shift.lines ?? []).some((line) => Number(line.outputKg) > 0)
+  const shiftInDateView = (shift) => shift.date >= dateFrom && shift.date <= dateTo
+  const shiftMatchesBatch = (shift) => {
+    if (
+      (shift.lines ?? []).some(
+        (line) => normalizeBatchNumber(line.batchNumber) === selectedBatchFilter,
+      )
+    ) {
+      return true
+    }
+    return (
+      normalizeBatchNumber(batchFromTraceableStockCode(shift.sourceStockCode)) ===
+      selectedBatchFilter
+    )
+  }
+  const sortShifts = (shifts) =>
+    shifts.slice().sort((a, b) =>
       a.date === b.date
         ? Number(b.shiftNumber) - Number(a.shiftNumber)
         : b.date.localeCompare(a.date),
     )
+  const filteredShifts = sortShifts(
+    selectedBatchFilter === 'all'
+      ? cardingShifts.filter(shiftInDateView)
+      : cardingShifts.filter(shiftMatchesBatch),
+  )
+  const waitingShifts = sortShifts(
+    selectedBatchFilter === 'all'
+      ? cardingShifts.filter((shift) => shiftNeedsOutput(shift) && !shiftInDateView(shift))
+      : cardingShifts.filter(
+          (shift) => shiftNeedsOutput(shift) && shiftMatchesBatch(shift) && !shiftInDateView(shift),
+        ),
+  )
 
   const visibleLines = filteredShifts.flatMap((shift) =>
     (shift.lines ?? [])
@@ -513,9 +532,18 @@ export default function CardingPage({
   }
 
   const viewingAttendance = attendanceRows.find((row) => row.id === attendanceViewingEmployeeId)
-  const shiftChoices = [...cardingShifts].sort((a, b) =>
-    a.date === b.date ? Number(b.shiftNumber) - Number(a.shiftNumber) : b.date.localeCompare(a.date),
-  )
+  const listedShifts = [
+    ...waitingShifts,
+    ...filteredShifts.filter((shift) => !waitingShifts.some((item) => item.id === shift.id)),
+  ]
+  const shiftChoices = [...cardingShifts].sort((a, b) => {
+    if (shiftNeedsOutput(a) !== shiftNeedsOutput(b)) {
+      return shiftNeedsOutput(a) ? -1 : 1
+    }
+    return a.date === b.date
+      ? Number(b.shiftNumber) - Number(a.shiftNumber)
+      : b.date.localeCompare(a.date)
+  })
   const teamToClock = employees
     .filter(
       (employee) => employee.role === 'carding-supervisor' || employee.role === 'carding-attendant',
@@ -836,6 +864,7 @@ export default function CardingPage({
                 <option key={shift.id} value={shift.id}>
                   {formatDisplayDate(shift.date)} · shift {shift.shiftNumber} ·{' '}
                   {shift.sourceStockCode || cardedGrade(shift.fibreLength)}
+                  {shiftNeedsOutput(shift) ? ' · waiting for output' : ''}
                 </option>
               ))}
             </select>
@@ -949,8 +978,15 @@ export default function CardingPage({
         isOpen={showRegister}
         onToggle={() => setShowRegister((prev) => !prev)}
       >
-        {filteredShifts.length === 0 ? <p>No carding shifts in this view.</p> : null}
-        {filteredShifts.map((shift) => {
+        {waitingShifts.length > 0 ? (
+          <p className="inline-hint">
+            {waitingShifts.length} carding shift{waitingShifts.length === 1 ? '' : 's'} still need
+            output and stay on this list even though their date is outside the current filter.
+          </p>
+        ) : null}
+        {status ? <div className="placeholder">{status}</div> : null}
+        {listedShifts.length === 0 ? <p>No carding shifts in this view.</p> : null}
+        {listedShifts.map((shift) => {
           const lines =
             selectedBatchFilter === 'all'
               ? shift.lines ?? []
@@ -964,6 +1000,7 @@ export default function CardingPage({
               <h3>
                 {formatDisplayDate(shift.date)} · shift {shift.shiftNumber} ·{' '}
                 {shift.sourceStockCode || cardedGrade(shift.fibreLength)}
+                {shiftNeedsOutput(shift) ? ' · waiting for output' : ''}
               </h3>
               <p className="inline-hint">
                 {shift.supervisorName || 'No supervisor'}

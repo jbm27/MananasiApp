@@ -11219,6 +11219,7 @@ function App() {
     }
   }, [menuOpen])
   const hydratedRef = useRef(false)
+  const [dataReady, setDataReady] = useState(false)
   const persistDelayRef = useRef(900)
   const today = new Date().toISOString().slice(0, 10)
   const [employees, setEmployees] = useState(() => [...mananasiStaffEmployees])
@@ -11345,6 +11346,7 @@ function App() {
       setPublicHolidays,
     })
     hydratedRef.current = true
+    setDataReady(true)
   }, [ready, initialData, loadStatus])
 
   useEffect(() => {
@@ -11445,13 +11447,13 @@ function App() {
   )
 
   useEffect(() => {
-    if (!ready || !hydratedRef.current) {
+    if (!ready || !dataReady) {
       return
     }
     const delay = persistDelayRef.current
     persistDelayRef.current = 900
     persist(persistedSnapshot, { delay })
-  }, [persistedSnapshot, ready, persist])
+  }, [persistedSnapshot, ready, dataReady, persist])
 
   useEffect(() => {
     if (!ready) {
@@ -12694,7 +12696,7 @@ function App() {
     }
     const nextRun = {
       ...(existing ?? {}),
-      id: existing?.id ?? `PRUN-${Date.now()}`,
+      id: existing?.id ?? `PRUN-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       date: input.date,
       shiftNumber,
       runNumber,
@@ -12711,6 +12713,7 @@ function App() {
     if (shortfall) {
       return { ok: false, message: shortfall }
     }
+    persistDelayRef.current = 0
     setPurificationRuns((prev) =>
       existing
         ? prev.map((run) => (run.id === existing.id ? nextRun : run))
@@ -12764,6 +12767,7 @@ function App() {
     if (shortfall) {
       return { ok: false, message: shortfall }
     }
+    persistDelayRef.current = 0
     setPurificationRuns((prev) => prev.map((run) => (run.id === existing.id ? nextRun : run)))
     return {
       ok: true,
@@ -13168,7 +13172,7 @@ function App() {
     }
     const nextShift = {
       ...(existing ?? { lines: [] }),
-      id: existing?.id ?? `CSH-${Date.now()}`,
+      id: existing?.id ?? `CSH-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       date: identity.value.date,
       shiftNumber: identity.value.shiftNumber,
       fibreLength: identity.value.fibreLength,
@@ -13179,6 +13183,7 @@ function App() {
       attendantNames: team.memberNames,
       lines: existing?.lines ?? [],
     }
+    persistDelayRef.current = 0
     setCardingShifts((prev) =>
       existing
         ? prev.map((shift) => (shift.id === existing.id ? nextShift : shift))
@@ -13286,6 +13291,7 @@ function App() {
     if (saleShortfall) {
       return { ok: false, message: saleShortfall }
     }
+    persistDelayRef.current = 0
     setCardingShifts((prev) =>
       prev.map((item) => {
         if (item.id !== shift.id) {

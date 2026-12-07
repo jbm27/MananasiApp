@@ -141,21 +141,40 @@ export default function PurificationPage({
     )
     .sort(compareEmployeesByName)
 
-  const filteredRuns = (
+  const sortRuns = (runs) =>
+    runs.slice().sort((a, b) => {
+      if (a.date !== b.date) {
+        return b.date.localeCompare(a.date)
+      }
+      if (Number(a.shiftNumber) !== Number(b.shiftNumber)) {
+        return Number(b.shiftNumber) - Number(a.shiftNumber)
+      }
+      return Number(b.runNumber) - Number(a.runNumber)
+    })
+  const runNeedsDriedOutput = (run) => !(Number(run.outputKg) > 0)
+  const filteredRuns = sortRuns(
     selectedBatchFilter === 'all'
       ? purificationRuns.filter((run) => run.date >= dateFrom && run.date <= dateTo)
       : purificationRuns.filter(
           (run) => normalizeBatchNumber(run.batchNumber) === selectedBatchFilter,
-        )
-  ).slice().sort((a, b) => {
-    if (a.date !== b.date) {
-      return b.date.localeCompare(a.date)
-    }
-    if (Number(a.shiftNumber) !== Number(b.shiftNumber)) {
-      return Number(b.shiftNumber) - Number(a.shiftNumber)
-    }
-    return Number(b.runNumber) - Number(a.runNumber)
-  })
+        ),
+  )
+  const waitingRuns = sortRuns(
+    purificationRuns.filter((run) => {
+      if (!runNeedsDriedOutput(run)) {
+        return false
+      }
+      if (selectedBatchFilter !== 'all') {
+        return normalizeBatchNumber(run.batchNumber) === selectedBatchFilter
+          && !(run.date >= dateFrom && run.date <= dateTo)
+      }
+      return !(run.date >= dateFrom && run.date <= dateTo)
+    }),
+  )
+  const listedRuns = [
+    ...waitingRuns,
+    ...filteredRuns.filter((run) => !waitingRuns.some((item) => item.id === run.id)),
+  ]
 
   const totalOutputKg = filteredRuns.reduce((sum, run) => sum + (Number(run.outputKg) || 0), 0)
   const weighedInputKg = filteredRuns.reduce(
@@ -175,6 +194,11 @@ export default function PurificationPage({
     .filter((run) => !(Number(run.outputKg) > 0) || run.id === outputRunId)
     .slice()
     .sort((a, b) => {
+      const aWaiting = !(Number(a.outputKg) > 0)
+      const bWaiting = !(Number(b.outputKg) > 0)
+      if (aWaiting !== bWaiting) {
+        return aWaiting ? -1 : 1
+      }
       if (a.date !== b.date) {
         return b.date.localeCompare(a.date)
       }
@@ -790,6 +814,7 @@ export default function PurificationPage({
                 <option key={run.id} value={run.id}>
                   {formatDisplayDate(run.date)} | Shift {run.shiftNumber} | Run {run.runNumber} |{' '}
                   {run.sourceStockCode || 'No stock'} | {run.inputKg} kg in
+                  {Number(run.outputKg) > 0 ? '' : ' | waiting for output'}
                 </option>
               ))}
             </select>
@@ -845,6 +870,13 @@ export default function PurificationPage({
       </CollapsibleSection>
 
       <CollapsibleSection sectionId="runs" title="Runs" isOpen={showRuns} onToggle={() => setShowRuns((prev) => !prev)}>
+        {waitingRuns.length > 0 ? (
+          <p className="inline-hint">
+            {waitingRuns.length} reactor run{waitingRuns.length === 1 ? '' : 's'} still need a dried weight
+            and stay on this list even though their date is outside the current filter.
+          </p>
+        ) : null}
+        {status ? <div className="placeholder">{status}</div> : null}
         <div className="table-wrap">
           <table>
             <thead>
@@ -862,9 +894,12 @@ export default function PurificationPage({
               </tr>
             </thead>
             <tbody>
-              {filteredRuns.map((run) => (
+              {listedRuns.map((run) => (
                 <tr key={run.id}>
-                  <td>{formatDisplayDate(run.date)}</td>
+                  <td>
+                    {formatDisplayDate(run.date)}
+                    {waitingRuns.some((item) => item.id === run.id) ? ' · waiting' : ''}
+                  </td>
                   <td>{run.shiftNumber}</td>
                   <td>{run.runNumber}</td>
                   <td>
@@ -898,7 +933,7 @@ export default function PurificationPage({
                   </td>
                 </tr>
               ))}
-              {filteredRuns.length === 0 ? (
+              {listedRuns.length === 0 ? (
                 <tr>
                   <td colSpan="10">No purification runs in this view.</td>
                 </tr>

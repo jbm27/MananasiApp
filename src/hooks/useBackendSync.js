@@ -108,9 +108,14 @@ export function useBackendSync() {
       setSyncing(false)
       if (pendingSnapshotRef.current) {
         clearTimeout(saveTimerRef.current)
-        saveTimerRef.current = setTimeout(() => {
+        const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+        if (hidden) {
           flushPersist()
-        }, 250)
+        } else {
+          saveTimerRef.current = setTimeout(() => {
+            flushPersist()
+          }, 250)
+        }
       }
     }
   }, [pushSnapshot])
@@ -133,8 +138,23 @@ export function useBackendSync() {
   )
 
   useEffect(() => {
-    return () => clearTimeout(saveTimerRef.current)
-  }, [])
+    const flushNow = () => {
+      clearTimeout(saveTimerRef.current)
+      flushPersist()
+    }
+    const flushIfHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow()
+      }
+    }
+    document.addEventListener('visibilitychange', flushIfHidden)
+    window.addEventListener('pagehide', flushNow)
+    return () => {
+      document.removeEventListener('visibilitychange', flushIfHidden)
+      window.removeEventListener('pagehide', flushNow)
+      clearTimeout(saveTimerRef.current)
+    }
+  }, [flushPersist])
 
   return {
     ready,
