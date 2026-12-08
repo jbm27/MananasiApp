@@ -952,6 +952,37 @@ function canFinalizeInvoiceDocument(document) {
   return document?.documentType === 'invoice' && document?.status === 'draft'
 }
 
+function canDeleteUnfinalizedDocument(document, documents = []) {
+  if (!document || document.documentType === 'packing-list') {
+    return false
+  }
+  if (document.documentType === 'proforma') {
+    return document.status !== 'converted'
+  }
+  if (document.documentType !== 'invoice' || document.status !== 'draft') {
+    return false
+  }
+  return !findPackingListForInvoice(document, documents)
+}
+
+function nextCommercialSequence(documents, documentType) {
+  const used = new Set()
+  for (const item of documents ?? []) {
+    if (item?.documentType !== documentType) {
+      continue
+    }
+    const value = Number(String(item.documentNumber).replace(/[^\d]/g, ''))
+    if (!Number.isNaN(value)) {
+      used.add(value)
+    }
+  }
+  let next = FIRST_INVOICE_NUMBER
+  while (used.has(next)) {
+    next += 1
+  }
+  return next
+}
+
 function getInvoiceDocumentStatusLabel(document, documents) {
   return getCommercialDocumentStatusLabel(document, documents)
 }
@@ -1462,6 +1493,7 @@ function InvoicingPage({
   onConvertToPackingList,
   onUpdatePackingList,
   onFinalizePackingList,
+  onDeleteDocument,
   readOnly = false,
   canEditFinalizedInvoices = false,
 }) {
@@ -1498,6 +1530,7 @@ function InvoicingPage({
   const [packingLineItems, setPackingLineItems] = useState([])
   const [selectedDocumentId, setSelectedDocumentId] = useState('')
   const [editingDocumentId, setEditingDocumentId] = useState('')
+  const editingDocumentIdRef = useRef('')
   const [formStatus, setFormStatus] = useState('')
   const [invoiceFormOpen, setInvoiceFormOpen] = useState(false)
   const [documentRegisterOpen, setDocumentRegisterOpen] = useState(false)
@@ -1536,9 +1569,9 @@ function InvoicingPage({
       registerDocuments[0] ??
       null)
     : (sortedDocuments.find((item) => item.id === selectedDocumentId) ?? sortedDocuments[0] ?? null)
-  const isEditingPackingList =
-    Boolean(editingDocumentId) &&
-    invoiceDocuments.find((item) => item.id === editingDocumentId)?.documentType === 'packing-list'
+  const editingDocument =
+    invoiceDocuments.find((item) => item.id === editingDocumentId) ?? null
+  const isEditingPackingList = editingDocument?.documentType === 'packing-list'
   const selectedCustomer = customers.find((item) => item.id === selectedCustomerId) ?? null
   const selectedCustomerAddress = selectedCustomer
     ? [
@@ -1706,6 +1739,7 @@ function InvoicingPage({
   }
 
   function resetCreateForm() {
+    editingDocumentIdRef.current = ''
     setEditingDocumentId('')
     setDocumentType('proforma')
     setInvoiceDate(new Date().toISOString().slice(0, 10))
@@ -1748,6 +1782,7 @@ function InvoicingPage({
       return
     }
     if (document.documentType === 'packing-list') {
+      editingDocumentIdRef.current = document.id
       setEditingDocumentId(document.id)
       setInvoiceDate(document.invoiceDate)
       setOrigin(document.origin)
@@ -1762,6 +1797,7 @@ function InvoicingPage({
     const matchedCustomer =
       customers.find((customer) => customer.id === document.customerId) ??
       customers.find((customer) => customer.name === document.customerName)
+    editingDocumentIdRef.current = document.id
     setEditingDocumentId(document.id)
     setDocumentType(document.documentType)
     setInvoiceDate(document.invoiceDate)
@@ -1861,32 +1897,65 @@ function InvoicingPage({
       setFormStatus(stockValidationErrors[0])
       return
     }
-    if (editingDocumentId) {
-      const editingDocument = invoiceDocuments.find((item) => item.id === editingDocumentId)
+    const activeDocumentId = editingDocumentId || editingDocumentIdRef.current
+    if (activeDocumentId) {
+      const editingDocument = invoiceDocuments.find((item) => item.id === activeDocumentId)
       const wasFinalized =
         editingDocument?.documentType === 'invoice' &&
         (editingDocument?.status === 'finalized' || editingDocument?.status === 'confirmed')
-      const updated = onUpdateDocument(editingDocumentId, buildDocumentInput())
+      const updated = onUpdateDocument(activeDocumentId, buildDocumentInput())
       if (!updated) {
         setFormStatus('This document could not be updated.')
         return
       }
       setSelectedDocumentId(updated.id)
-      setEditingDocumentId('')
       if (wasFinalized) {
         setFormStatus(
           `Invoice ${updated.documentNumber} updated. Stock has been restored — finalize again to deduct stock with the new details.`,
         )
         return
       }
-      setFormStatus(`${updated.documentType === 'proforma' ? 'Proforma' : 'Invoice'} ${updated.documentNumber} updated.`)
+      setFormStatus(
+        `${updated.documentType === 'proforma' ? 'Proforma' : 'Invoice'} ${updated.documentNumber} saved.`,
+      )
       return
     }
     const nextDocument = onCreateDocument(buildDocumentInput())
+    if (!nextDocument) {
+      setFormStatus('This document could not be created.')
+      return
+    }
     setSelectedDocumentId(nextDocument.id)
+    editingDocumentIdRef.current = nextDocument.id
+    setEditingDocumentId(nextDocument.id)
     setFormStatus(
-      `${nextDocument.documentType === 'proforma' ? 'Proforma' : 'Invoice'} ${nextDocument.documentNumber} created as draft.`,
+      `${nextDocument.documentType === 'proforma' ? 'Proforma' : 'Invoice'} ${nextDocument.documentNumber} created as draft. This button now saves changes to that document.`,
     )
+  }
+
+  function handleDeleteDocument(document) {
+    if (readOnly || !document || !canDeleteUnfinalizedDocument(document, invoiceDocuments)) {
+      return
+    }
+    const label = document.documentType === 'proforma' ? 'proforma' : 'invoice'
+    const confirmed = window.confirm(
+      `Delete ${label} ${document.documentNumber}? It will leave the register and that number can be used again.`,
+    )
+    if (!confirmed) {
+      return
+    }
+    const result = onDeleteDocument?.(document.id)
+    if (!result?.ok) {
+      setFormStatus(result?.message ?? 'This document could not be deleted.')
+      return
+    }
+    if (editingDocumentId === document.id) {
+      resetCreateForm()
+    }
+    if (selectedDocumentId === document.id) {
+      setSelectedDocumentId('')
+    }
+    setFormStatus(result.message)
   }
 
   function handleFinalizeDocument(documentId) {
@@ -2375,6 +2444,15 @@ function InvoicingPage({
           {editingDocumentId ? (
             <button type="button" className="secondary-button" onClick={resetCreateForm}>
               Cancel Edit
+            </button>
+          ) : null}
+          {editingDocument && canDeleteUnfinalizedDocument(editingDocument, invoiceDocuments) && !readOnly ? (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => handleDeleteDocument(editingDocument)}
+            >
+              Delete draft
             </button>
           ) : null}
         </form>
@@ -2918,6 +2996,11 @@ function InvoicingPage({
                   {canFinalizePackingList(doc) && !readOnly ? (
                     <button type="button" onClick={() => handleFinalizePackingList(doc.id)}>
                       Finalize
+                    </button>
+                  ) : null}
+                  {canDeleteUnfinalizedDocument(doc, invoiceDocuments) && !readOnly ? (
+                    <button type="button" className="secondary-button" onClick={() => handleDeleteDocument(doc)}>
+                      Delete
                     </button>
                   ) : null}
                   {doc.documentType === 'proforma' && doc.status !== 'converted' && !readOnly ? (
@@ -13824,14 +13907,7 @@ function App() {
     }
     const isProforma = input.documentType === 'proforma'
     const prefix = isProforma ? 'PFI' : 'INV'
-    const existingNumbers = invoiceDocuments
-      .filter((item) => item.documentType === input.documentType)
-      .map((item) => Number(String(item.documentNumber).replace(/[^\d]/g, '')))
-      .filter((value) => !Number.isNaN(value))
-    const nextSequence =
-      existingNumbers.length > 0
-        ? Math.max(FIRST_INVOICE_NUMBER, Math.max(...existingNumbers) + 1)
-        : FIRST_INVOICE_NUMBER
+    const nextSequence = nextCommercialSequence(invoiceDocuments, input.documentType)
     const documentNumber = isProforma ? `${prefix}-${nextSequence}` : String(nextSequence)
     const nextDocument = {
       id: `${prefix}-${Date.now()}`,
@@ -13845,6 +13921,46 @@ function App() {
     }
     setInvoiceDocuments((prev) => [nextDocument, ...prev])
     return nextDocument
+  }
+
+  function handleDeleteInvoiceDocument(documentId) {
+    if (!canMutateAppData(currentUser)) {
+      return { ok: false, message: 'You have read-only access and cannot delete invoices.' }
+    }
+    const document = invoiceDocuments.find((item) => item.id === documentId)
+    if (!document || !canDeleteUnfinalizedDocument(document, invoiceDocuments)) {
+      return {
+        ok: false,
+        message: 'Only a draft that has not been finalised can be deleted.',
+      }
+    }
+    const sourceProformaId = document.sourceProformaId
+    persistDelayRef.current = 0
+    setInvoiceDocuments((prev) =>
+      prev
+        .filter((item) => item.id !== documentId)
+        .map((item) => {
+          if (
+            sourceProformaId &&
+            item.id === sourceProformaId &&
+            item.convertedInvoiceId === documentId
+          ) {
+            return {
+              ...item,
+              status: 'draft',
+              convertedInvoiceId: null,
+              convertedAt: null,
+            }
+          }
+          return item
+        }),
+    )
+    markEntitiesDeleted('invoiceDocuments', documentId)
+    const label = document.documentType === 'proforma' ? 'Proforma' : 'Invoice'
+    return {
+      ok: true,
+      message: `${label} ${document.documentNumber} deleted. That number can be used again.`,
+    }
   }
 
   function handleUpdateInvoiceDocument(documentId, input) {
@@ -13983,14 +14099,7 @@ function App() {
     if (source.status === 'converted') {
       return { ok: false, message: 'This proforma has already been converted to an invoice.' }
     }
-    const existingNumbers = invoiceDocuments
-      .filter((item) => item.documentType === 'invoice')
-      .map((item) => Number(String(item.documentNumber).replace(/[^\d]/g, '')))
-      .filter((value) => !Number.isNaN(value))
-    const nextSequence =
-      existingNumbers.length > 0
-        ? Math.max(FIRST_INVOICE_NUMBER, Math.max(...existingNumbers) + 1)
-        : FIRST_INVOICE_NUMBER
+    const nextSequence = nextCommercialSequence(invoiceDocuments, 'invoice')
     const converted = {
       ...source,
       id: `INV-${Date.now()}`,
@@ -14855,6 +14964,7 @@ function App() {
                 onConvertToPackingList={handleConvertInvoiceToPackingList}
                 onUpdatePackingList={handleUpdatePackingList}
                 onFinalizePackingList={handleFinalizePackingList}
+                onDeleteDocument={handleDeleteInvoiceDocument}
                 readOnly={readOnlyMode}
                 canEditFinalizedInvoices={canEditFinalizedInvoices}
               />
