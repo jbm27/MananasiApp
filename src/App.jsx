@@ -954,6 +954,10 @@ function isSampleDocument(document) {
   return document?.documentType === 'sample'
 }
 
+function lineIsFreeSample(item, documentType) {
+  return documentType === 'sample' || Boolean(item?.sample)
+}
+
 function isFinalizedStockDocument(document) {
   return (
     (document?.documentType === 'invoice' || isSampleDocument(document)) &&
@@ -1029,6 +1033,7 @@ function mapDocumentItemsToLineItems(items) {
       customDescription: product === 'CUS' ? item.description : '',
       quantityKg: String(item.quantityKg),
       rate: String(item.rate),
+      sample: Boolean(item.sample),
       vatEnabled: Boolean(item.vatEnabled),
       stockAllocations:
         savedAllocations.length > 0
@@ -1626,6 +1631,7 @@ function InvoicingPage({
           customDescription: '',
           quantityKg: '',
           rate: '',
+          sample: false,
           vatEnabled: false,
           stockAllocations: [createEmptyStockAllocation()],
         },
@@ -1635,13 +1641,14 @@ function InvoicingPage({
 
   const computedLineItems = lineItems.map((item) => {
     const quantityValue = Number(item.quantityKg)
-    const rateValue = documentType === 'sample' ? 0 : Number(item.rate)
+    const sampleLine = lineIsFreeSample(item, documentType)
+    const rateValue = sampleLine ? 0 : Number(item.rate)
     const subtotal =
       Number.isNaN(quantityValue) || Number.isNaN(rateValue)
         ? 0
         : Number((quantityValue * rateValue).toFixed(2))
     const vatAmount =
-      documentType === 'sample' || !item.vatEnabled ? 0 : Number((subtotal * 0.16).toFixed(2))
+      sampleLine || !item.vatEnabled ? 0 : Number((subtotal * 0.16).toFixed(2))
     const total = Number((subtotal + vatAmount).toFixed(2))
     return {
       ...item,
@@ -1671,6 +1678,7 @@ function InvoicingPage({
         customDescription: '',
         quantityKg: '',
         rate: '',
+        sample: false,
         vatEnabled: false,
         stockAllocations: [createEmptyStockAllocation()],
       },
@@ -1696,6 +1704,11 @@ function InvoicingPage({
             product: value,
             stockAllocations: productRequiresStock(value) ? [createEmptyStockAllocation()] : [],
           }
+        }
+        if (field === 'sample') {
+          return value
+            ? { ...item, sample: true, rate: '0', vatEnabled: false }
+            : { ...item, sample: false }
         }
         return { ...item, [field]: value }
       }),
@@ -1864,9 +1877,10 @@ function InvoicingPage({
         product: item.product.trim(),
         description: item.description.trim(),
         quantityKg: Number(Number(item.quantityKg).toFixed(2)),
-        rate: documentType === 'sample' ? 0 : Number(Number(item.rate).toFixed(2)),
-        vatEnabled: documentType === 'sample' ? false : item.vatEnabled,
-        vatRate: documentType === 'sample' || !item.vatEnabled ? 0 : 0.16,
+        sample: lineIsFreeSample(item, documentType),
+        rate: lineIsFreeSample(item, documentType) ? 0 : Number(Number(item.rate).toFixed(2)),
+        vatEnabled: lineIsFreeSample(item, documentType) ? false : item.vatEnabled,
+        vatRate: lineIsFreeSample(item, documentType) || !item.vatEnabled ? 0 : 0.16,
         subtotal: item.subtotal,
         vatAmount: item.vatAmount,
         amount: item.total,
@@ -1898,7 +1912,8 @@ function InvoicingPage({
     }
     const hasInvalidLine = computedLineItems.some((item) => {
       const quantityValue = Number(item.quantityKg)
-      const rateValue = documentType === 'sample' ? 0 : Number(item.rate)
+      const sampleLine = lineIsFreeSample(item, documentType)
+      const rateValue = sampleLine ? 0 : Number(item.rate)
       const customDescriptionTooLong =
         item.product === 'CUS' &&
         String(item.customDescription ?? '').trim().length > CUSTOM_INVOICE_DESCRIPTION_LIMIT
@@ -1909,7 +1924,7 @@ function InvoicingPage({
         Number.isNaN(quantityValue) ||
         Number.isNaN(rateValue) ||
         quantityValue <= 0 ||
-        (documentType === 'sample' ? rateValue < 0 : rateValue <= 0)
+        (sampleLine ? rateValue < 0 : rateValue <= 0)
       )
     })
     if (!selectedCustomer) {
@@ -2167,10 +2182,13 @@ function InvoicingPage({
       const y = tableTop + rowH * (index + 1) + 4.8
       pdf.text(String(item.product), colX.product + 1, y)
       pdf.text(pdf.splitTextToSize(String(item.description), 48)[0] ?? '', colX.description + 1, y)
+      const sampleLine = lineIsFreeSample(item, selectedDocument.documentType)
       pdf.text(String(item.quantityKg), colX.qty + 1, y)
-      pdf.text(String(item.rate.toFixed(2)), colX.rate + 1, y)
+      pdf.text(sampleLine ? 'Sample' : String(Number(item.rate).toFixed(2)), colX.rate + 1, y)
       pdf.text(
-        `${selectedDocument.currency} ${item.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+        sampleLine
+          ? 'No charge'
+          : `${selectedDocument.currency} ${item.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
         colX.amount + 1,
         y,
       )
@@ -2527,7 +2545,8 @@ function InvoicingPage({
             New documents are saved as drafts. For each product line, split the quantity across one
             or more stock codes (for example two SLG25 batches or bag sizes on a single line). Custom
             (CUS) lines do not need stock. Stock is reduced when an invoice or a sample is finalised.
-            A sample is issued free, so its price and VAT stay at zero.
+            Tick Sample on a line to give that product away free. Its price and VAT stay at zero, and
+            the other lines keep their prices.
           </div>
         ) : null}
         <button type="button" onClick={handleAddProductLine}>
@@ -2699,12 +2718,23 @@ function InvoicingPage({
                     />
                   </td>
                   <td>
+                    <label className="check-item">
+                      <input
+                        type="checkbox"
+                        checked={lineIsFreeSample(item, documentType)}
+                        disabled={documentType === 'sample'}
+                        onChange={(event) =>
+                          handleLineItemChange(item.id, 'sample', event.target.checked)
+                        }
+                      />
+                      <span>Sample</span>
+                    </label>
                     <input
                       type="number"
-                      min={documentType === 'sample' ? '0' : '0.01'}
+                      min={lineIsFreeSample(item, documentType) ? '0' : '0.01'}
                       step="0.01"
-                      value={documentType === 'sample' ? '0' : item.rate}
-                      disabled={documentType === 'sample'}
+                      value={lineIsFreeSample(item, documentType) ? '0' : item.rate}
+                      disabled={lineIsFreeSample(item, documentType)}
                       onChange={(event) =>
                         handleLineItemChange(item.id, 'rate', event.target.value)
                       }
@@ -2715,8 +2745,8 @@ function InvoicingPage({
                       <span>Add VAT</span>
                       <input
                         type="checkbox"
-                        checked={documentType === 'sample' ? false : item.vatEnabled}
-                        disabled={documentType === 'sample'}
+                        checked={lineIsFreeSample(item, documentType) ? false : item.vatEnabled}
+                        disabled={lineIsFreeSample(item, documentType)}
                         onChange={(event) =>
                           handleLineItemChange(item.id, 'vatEnabled', event.target.checked)
                         }
@@ -2992,15 +3022,24 @@ function InvoicingPage({
                     <td>{item.product}</td>
                     <td>{item.description}</td>
                     <td>{item.quantityKg.toLocaleString()}</td>
-                    <td>{item.rate.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                     <td>
-                      {item.vatEnabled
-                        ? `${Math.round((item.vatRate ?? 0.16) * 100)}%`
-                        : 'No'}
+                      {lineIsFreeSample(item, selectedDocument.documentType)
+                        ? 'Sample'
+                        : item.rate.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </td>
                     <td>
-                      {selectedDocument.currency}{' '}
-                      {item.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {lineIsFreeSample(item, selectedDocument.documentType)
+                        ? 'No'
+                        : item.vatEnabled
+                          ? `${Math.round((item.vatRate ?? 0.16) * 100)}%`
+                          : 'No'}
+                    </td>
+                    <td>
+                      {lineIsFreeSample(item, selectedDocument.documentType)
+                        ? 'No charge'
+                        : `${selectedDocument.currency} ${item.amount.toLocaleString(undefined, {
+                            minimumFractionDigits: 2,
+                          })}`}
                     </td>
                   </tr>
                 ))}
