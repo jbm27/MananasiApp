@@ -931,14 +931,16 @@ function canEditInvoiceDocument(document, options = {}) {
   if (document?.documentType === 'proforma') {
     return document?.status !== 'converted'
   }
+  if (isSampleDocument(document)) {
+    if (document?.status === 'draft') {
+      return true
+    }
+    return Boolean(canEditFinalized) && isFinalizedStockDocument(document)
+  }
   if (document?.status === 'draft') {
     return true
   }
-  if (
-    canEditFinalized &&
-    document?.documentType === 'invoice' &&
-    (document?.status === 'finalized' || document?.status === 'confirmed')
-  ) {
+  if (canEditFinalized && isFinalizedStockDocument(document)) {
     return true
   }
   return false
@@ -948,8 +950,35 @@ function isInvoiceDocumentEditable(document) {
   return canEditInvoiceDocument(document)
 }
 
+function isSampleDocument(document) {
+  return document?.documentType === 'sample'
+}
+
+function isFinalizedStockDocument(document) {
+  return (
+    (document?.documentType === 'invoice' || isSampleDocument(document)) &&
+    (document?.status === 'finalized' || document?.status === 'confirmed')
+  )
+}
+
+function commercialDocumentLabel(documentType) {
+  if (documentType === 'proforma') {
+    return 'Proforma'
+  }
+  if (documentType === 'sample') {
+    return 'Sample'
+  }
+  if (documentType === 'packing-list') {
+    return 'Packing list'
+  }
+  return 'Invoice'
+}
+
 function canFinalizeInvoiceDocument(document) {
-  return document?.documentType === 'invoice' && document?.status === 'draft'
+  return (
+    (document?.documentType === 'invoice' || isSampleDocument(document)) &&
+    document?.status === 'draft'
+  )
 }
 
 function canDeleteUnfinalizedDocument(document, documents = []) {
@@ -958,6 +987,9 @@ function canDeleteUnfinalizedDocument(document, documents = []) {
   }
   if (document.documentType === 'proforma') {
     return document.status !== 'converted'
+  }
+  if (isSampleDocument(document)) {
+    return document.status === 'draft'
   }
   if (document.documentType !== 'invoice' || document.status !== 'draft') {
     return false
@@ -976,7 +1008,7 @@ function nextCommercialSequence(documents, documentType) {
       used.add(value)
     }
   }
-  let next = FIRST_INVOICE_NUMBER
+  let next = documentType === 'sample' ? 1 : FIRST_INVOICE_NUMBER
   while (used.has(next)) {
     next += 1
   }
@@ -1603,12 +1635,13 @@ function InvoicingPage({
 
   const computedLineItems = lineItems.map((item) => {
     const quantityValue = Number(item.quantityKg)
-    const rateValue = Number(item.rate)
+    const rateValue = documentType === 'sample' ? 0 : Number(item.rate)
     const subtotal =
       Number.isNaN(quantityValue) || Number.isNaN(rateValue)
         ? 0
         : Number((quantityValue * rateValue).toFixed(2))
-    const vatAmount = item.vatEnabled ? Number((subtotal * 0.16).toFixed(2)) : 0
+    const vatAmount =
+      documentType === 'sample' || !item.vatEnabled ? 0 : Number((subtotal * 0.16).toFixed(2))
     const total = Number((subtotal + vatAmount).toFixed(2))
     return {
       ...item,
@@ -1809,7 +1842,9 @@ function InvoicingPage({
     setPaymentTerms(document.paymentTerms)
     setShippingTerms(document.shippingTerms)
     setNotes(document.notes ?? '')
-    setFormStatus(`Editing ${document.documentType === 'proforma' ? 'proforma' : 'invoice'} ${document.documentNumber}.`)
+    setFormStatus(
+      `Editing ${commercialDocumentLabel(document.documentType).toLowerCase()} ${document.documentNumber}.`,
+    )
     setSelectedDocumentId(document.id)
     setInvoiceFormOpen(true)
     openSection('create-document')
@@ -1829,9 +1864,9 @@ function InvoicingPage({
         product: item.product.trim(),
         description: item.description.trim(),
         quantityKg: Number(Number(item.quantityKg).toFixed(2)),
-        rate: Number(Number(item.rate).toFixed(2)),
-        vatEnabled: item.vatEnabled,
-        vatRate: item.vatEnabled ? 0.16 : 0,
+        rate: documentType === 'sample' ? 0 : Number(Number(item.rate).toFixed(2)),
+        vatEnabled: documentType === 'sample' ? false : item.vatEnabled,
+        vatRate: documentType === 'sample' || !item.vatEnabled ? 0 : 0.16,
         subtotal: item.subtotal,
         vatAmount: item.vatAmount,
         amount: item.total,
@@ -1863,7 +1898,7 @@ function InvoicingPage({
     }
     const hasInvalidLine = computedLineItems.some((item) => {
       const quantityValue = Number(item.quantityKg)
-      const rateValue = Number(item.rate)
+      const rateValue = documentType === 'sample' ? 0 : Number(item.rate)
       const customDescriptionTooLong =
         item.product === 'CUS' &&
         String(item.customDescription ?? '').trim().length > CUSTOM_INVOICE_DESCRIPTION_LIMIT
@@ -1874,7 +1909,7 @@ function InvoicingPage({
         Number.isNaN(quantityValue) ||
         Number.isNaN(rateValue) ||
         quantityValue <= 0 ||
-        rateValue <= 0
+        (documentType === 'sample' ? rateValue < 0 : rateValue <= 0)
       )
     })
     if (!selectedCustomer) {
@@ -1900,9 +1935,7 @@ function InvoicingPage({
     const activeDocumentId = editingDocumentId || editingDocumentIdRef.current
     if (activeDocumentId) {
       const editingDocument = invoiceDocuments.find((item) => item.id === activeDocumentId)
-      const wasFinalized =
-        editingDocument?.documentType === 'invoice' &&
-        (editingDocument?.status === 'finalized' || editingDocument?.status === 'confirmed')
+      const wasFinalized = isFinalizedStockDocument(editingDocument)
       const updated = onUpdateDocument(activeDocumentId, buildDocumentInput())
       if (!updated) {
         setFormStatus('This document could not be updated.')
@@ -1916,7 +1949,7 @@ function InvoicingPage({
         return
       }
       setFormStatus(
-        `${updated.documentType === 'proforma' ? 'Proforma' : 'Invoice'} ${updated.documentNumber} saved.`,
+        `${commercialDocumentLabel(updated.documentType)} ${updated.documentNumber} saved.`,
       )
       return
     }
@@ -1929,7 +1962,7 @@ function InvoicingPage({
     editingDocumentIdRef.current = nextDocument.id
     setEditingDocumentId(nextDocument.id)
     setFormStatus(
-      `${nextDocument.documentType === 'proforma' ? 'Proforma' : 'Invoice'} ${nextDocument.documentNumber} created as draft. This button now saves changes to that document.`,
+      `${commercialDocumentLabel(nextDocument.documentType)} ${nextDocument.documentNumber} created as draft. This button now saves changes to that document.`,
     )
   }
 
@@ -1937,7 +1970,7 @@ function InvoicingPage({
     if (readOnly || !document || !canDeleteUnfinalizedDocument(document, invoiceDocuments)) {
       return
     }
-    const label = document.documentType === 'proforma' ? 'proforma' : 'invoice'
+    const label = commercialDocumentLabel(document.documentType).toLowerCase()
     const confirmed = window.confirm(
       `Delete ${label} ${document.documentNumber}? It will leave the register and that number can be used again.`,
     )
@@ -2058,9 +2091,18 @@ function InvoicingPage({
     const metaValueX = left + 122
     const lineHeight = 5
 
-    const label = selectedDocument.documentType === 'proforma' ? 'Proforma number:' : 'Invoice number:'
+    const label =
+      selectedDocument.documentType === 'proforma'
+        ? 'Proforma number:'
+        : selectedDocument.documentType === 'sample'
+          ? 'Sample number:'
+          : 'Invoice number:'
     const invoiceToLabel =
-      selectedDocument.documentType === 'proforma' ? 'Proforma Invoice to:' : 'Invoice to:'
+      selectedDocument.documentType === 'proforma'
+        ? 'Proforma Invoice to:'
+        : selectedDocument.documentType === 'sample'
+          ? 'Sample to:'
+          : 'Invoice to:'
     pdf.setFont('helvetica', 'bold')
     pdf.setFontSize(11)
     pdf.text(invoiceToLabel, left, top + 55)
@@ -2136,6 +2178,9 @@ function InvoicingPage({
 
     const totalRowY = tableTop + rowH * (itemCount + 1)
     pdf.setFont('helvetica', 'bold')
+    if (selectedDocument.documentType === 'sample') {
+      pdf.text('No charge', colX.product + 1, totalRowY + 4.8)
+    }
     pdf.text('Total', colX.rate + 1, totalRowY + 4.8)
     pdf.text(
       `${selectedDocument.currency} ${selectedDocument.totalAmount.toLocaleString(undefined, {
@@ -2228,7 +2273,12 @@ function InvoicingPage({
       })
     }
 
-    const filePrefix = selectedDocument.documentType === 'proforma' ? 'proforma' : 'invoice'
+    const filePrefix =
+      selectedDocument.documentType === 'proforma'
+        ? 'proforma'
+        : selectedDocument.documentType === 'sample'
+          ? 'sample'
+          : 'invoice'
     pdf.save(`${filePrefix}-${selectedDocument.documentNumber}.pdf`)
   }
 
@@ -2237,7 +2287,8 @@ function InvoicingPage({
       <h2>Invoicing</h2>
       <p>
         Create a Proforma Invoice first, then convert it to an Invoice when the deal is confirmed.
-        Finalized invoices can be converted to a packing list. Only invoices need to be finalized.
+        Finalized invoices can be converted to a packing list. A sample is free: the price stays at
+        zero, and finalising it still takes the fibre out of stock.
       </p>
 
       {readOnly ? (
@@ -2374,13 +2425,28 @@ function InvoicingPage({
             Document Type
             <select
               value={documentType}
-              onChange={(event) => setDocumentType(event.target.value)}
+              onChange={(event) => {
+                const nextType = event.target.value
+                setDocumentType(nextType)
+                if (nextType === 'sample') {
+                  setLineItems((prev) =>
+                    prev.map((item) => ({ ...item, rate: '0', vatEnabled: false })),
+                  )
+                }
+              }}
               disabled={Boolean(editingDocumentId)}
             >
               <option value="proforma">Proforma Invoice</option>
               <option value="invoice">Invoice</option>
+              <option value="sample">Sample</option>
             </select>
           </label>
+          {documentType === 'sample' ? (
+            <p className="inline-hint">
+              Samples are free. The price and VAT stay at zero, and finalising the sample removes
+              the fibre from stock.
+            </p>
+          ) : null}
           <label>
             Date
             <input type="date" value={invoiceDate} onChange={(event) => setInvoiceDate(event.target.value)} />
@@ -2439,7 +2505,7 @@ function InvoicingPage({
           <button type="submit">
             {editingDocumentId
               ? 'Save Changes'
-              : `Create ${documentType === 'proforma' ? 'Proforma Invoice' : 'Invoice'}`}
+              : `Create ${commercialDocumentLabel(documentType)}`}
           </button>
           {editingDocumentId ? (
             <button type="button" className="secondary-button" onClick={resetCreateForm}>
@@ -2460,7 +2526,8 @@ function InvoicingPage({
           <div className="placeholder">
             New documents are saved as drafts. For each product line, split the quantity across one
             or more stock codes (for example two SLG25 batches or bag sizes on a single line). Custom
-            (CUS) lines do not need stock. Stock is only reduced when an invoice is finalized.
+            (CUS) lines do not need stock. Stock is reduced when an invoice or a sample is finalised.
+            A sample is issued free, so its price and VAT stay at zero.
           </div>
         ) : null}
         <button type="button" onClick={handleAddProductLine}>
@@ -2634,9 +2701,10 @@ function InvoicingPage({
                   <td>
                     <input
                       type="number"
-                      min="0.01"
+                      min={documentType === 'sample' ? '0' : '0.01'}
                       step="0.01"
-                      value={item.rate}
+                      value={documentType === 'sample' ? '0' : item.rate}
+                      disabled={documentType === 'sample'}
                       onChange={(event) =>
                         handleLineItemChange(item.id, 'rate', event.target.value)
                       }
@@ -2647,7 +2715,8 @@ function InvoicingPage({
                       <span>Add VAT</span>
                       <input
                         type="checkbox"
-                        checked={item.vatEnabled}
+                        checked={documentType === 'sample' ? false : item.vatEnabled}
+                        disabled={documentType === 'sample'}
                         onChange={(event) =>
                           handleLineItemChange(item.id, 'vatEnabled', event.target.checked)
                         }
@@ -2874,13 +2943,32 @@ function InvoicingPage({
 
             <section className="invoice-meta-grid">
               <div>
-                <h4>{selectedDocument.documentType === 'proforma' ? 'Proforma Invoice to:' : 'Invoice to:'}</h4>
+                <h4>
+                  {selectedDocument.documentType === 'proforma'
+                    ? 'Proforma Invoice to:'
+                    : selectedDocument.documentType === 'sample'
+                      ? 'Sample to:'
+                      : 'Invoice to:'}
+                </h4>
                 <p><strong>{selectedDocument.customerName}</strong></p>
                 <p>{selectedDocument.customerAddress}</p>
                 <p>Company registration: {selectedDocument.customerRegistration}</p>
               </div>
               <div>
-                <p><strong>{selectedDocument.documentType === 'proforma' ? 'Proforma number' : 'Invoice number'}:</strong> {selectedDocument.documentNumber}</p>
+                <p>
+                  <strong>
+                    {selectedDocument.documentType === 'proforma'
+                      ? 'Proforma number'
+                      : selectedDocument.documentType === 'sample'
+                        ? 'Sample number'
+                        : 'Invoice number'}
+                    :
+                  </strong>{' '}
+                  {selectedDocument.documentNumber}
+                </p>
+                {selectedDocument.documentType === 'sample' ? (
+                  <p><strong>No charge</strong></p>
+                ) : null}
                 <p><strong>Date:</strong> {formatDisplayDate(selectedDocument.invoiceDate)}</p>
                 <p><strong>Origin:</strong> {selectedDocument.origin}</p>
                 <p><strong>Currency:</strong> {selectedDocument.currency}</p>
@@ -2943,7 +3031,8 @@ function InvoicingPage({
               <InvoiceBankDetailsBlock currency={selectedDocument.currency} />
               <p><strong>Authorised by:</strong> James Boyd-Moss (Managing Director)</p>
               {isFinalizedCommercialDocument(selectedDocument) &&
-              selectedDocument.documentType === 'invoice' ? (
+              (selectedDocument.documentType === 'invoice' ||
+                selectedDocument.documentType === 'sample') ? (
                 <p className="inline-hint">Mananasi stamp is included on the printed PDF.</p>
               ) : null}
             </section>
@@ -13906,9 +13995,10 @@ function App() {
       return null
     }
     const isProforma = input.documentType === 'proforma'
-    const prefix = isProforma ? 'PFI' : 'INV'
+    const isSample = input.documentType === 'sample'
+    const prefix = isProforma ? 'PFI' : isSample ? 'SMP' : 'INV'
     const nextSequence = nextCommercialSequence(invoiceDocuments, input.documentType)
-    const documentNumber = isProforma ? `${prefix}-${nextSequence}` : String(nextSequence)
+    const documentNumber = isProforma || isSample ? `${prefix}-${nextSequence}` : String(nextSequence)
     const nextDocument = {
       id: `${prefix}-${Date.now()}`,
       ...input,
@@ -13956,7 +14046,7 @@ function App() {
         }),
     )
     markEntitiesDeleted('invoiceDocuments', documentId)
-    const label = document.documentType === 'proforma' ? 'Proforma' : 'Invoice'
+    const label = commercialDocumentLabel(document.documentType)
     return {
       ok: true,
       message: `${label} ${document.documentNumber} deleted. That number can be used again.`,
@@ -13981,9 +14071,7 @@ function App() {
       return null
     }
 
-    const wasFinalized =
-      existingDocument.documentType === 'invoice' &&
-      (existingDocument.status === 'finalized' || existingDocument.status === 'confirmed')
+    const wasFinalized = isFinalizedStockDocument(existingDocument)
 
     if (wasFinalized) {
       const restoreResult = restoreInvoiceFinalizeStock({
@@ -14032,10 +14120,10 @@ function App() {
     if (!document) {
       return { ok: false, message: 'Document could not be found.' }
     }
-    if (document.documentType !== 'invoice') {
+    if (document.documentType !== 'invoice' && document.documentType !== 'sample') {
       return {
         ok: false,
-        message: 'Only invoices can be finalized. Convert proforma invoices to an invoice first.',
+        message: 'Only invoices and samples can be finalized. Convert proforma invoices to an invoice first.',
       }
     }
     if (!canFinalizeInvoiceDocument(document)) {
@@ -14084,7 +14172,7 @@ function App() {
     )
     return {
       ok: true,
-      message: `Invoice ${document.documentNumber} finalized. Stock has been reduced.`,
+      message: `${commercialDocumentLabel(document.documentType)} ${document.documentNumber} finalized. Stock has been reduced.`,
     }
   }
 

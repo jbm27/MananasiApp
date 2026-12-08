@@ -636,6 +636,9 @@ function formatInvoiceReference(documentNumber) {
   if (!value) {
     return ''
   }
+  if (value.startsWith('SMP-')) {
+    return `Sample ${value}`
+  }
   return /^\d+$/.test(value) ? `Invoice ${value}` : value
 }
 
@@ -850,6 +853,8 @@ export function buildStockMovements({
   invoiceStockIssues.forEach((issue) => {
     const invoiceRef = formatInvoiceReference(issue.invoiceDocumentNumber)
     const carded = issue.stockForm === 'Carded'
+    const issuedDocument = invoiceDocuments.find((document) => document.id === issue.invoiceId)
+    const sampleIssue = issuedDocument?.documentType === 'sample'
     movements.push({
       id: `INV-LOOSE-${issue.id}`,
       date: issue.date,
@@ -857,8 +862,12 @@ export function buildStockMovements({
       stockForm: carded ? 'Carded' : 'Loose',
       direction: 'out',
       quantityKg: Number(issue.quantityKg ?? 0),
-      source: 'Sale',
-      detail: carded ? 'Sold on invoice (carded bales)' : 'Sold on invoice (loose fibre)',
+      source: sampleIssue ? 'Sample' : 'Sale',
+      detail: sampleIssue
+        ? 'Issued as a sample'
+        : carded
+          ? 'Sold on invoice (carded bales)'
+          : 'Sold on invoice (loose fibre)',
       reference: invoiceRef,
       invoiceId: issue.invoiceId ?? '',
       invoiceDocumentNumber: issue.invoiceDocumentNumber ?? '',
@@ -866,7 +875,7 @@ export function buildStockMovements({
   })
 
   invoiceDocuments.forEach((document) => {
-    if (document?.documentType !== 'invoice') {
+    if (document?.documentType !== 'invoice' && document?.documentType !== 'sample') {
       return
     }
     if (document.status !== 'finalized' && document.status !== 'confirmed') {
@@ -877,6 +886,7 @@ export function buildStockMovements({
       return
     }
     const invoiceRef = formatInvoiceReference(document.documentNumber)
+    const sampleIssue = document.documentType === 'sample'
     const saleDate = document.finalizedAt
       ? String(document.finalizedAt).slice(0, 10)
       : document.invoiceDate
@@ -898,8 +908,10 @@ export function buildStockMovements({
         stockForm: 'Baled',
         direction: 'out',
         quantityKg: group.totalKg,
-        source: 'Sale',
-        detail: `Sold on invoice (${group.count} bale${group.count === 1 ? '' : 's'})`,
+        source: sampleIssue ? 'Sample' : 'Sale',
+        detail: sampleIssue
+          ? `Issued as a sample (${group.count} bale${group.count === 1 ? '' : 's'})`
+          : `Sold on invoice (${group.count} bale${group.count === 1 ? '' : 's'})`,
         reference: invoiceRef,
         invoiceId: document.id,
         invoiceDocumentNumber: document.documentNumber ?? '',
@@ -923,8 +935,10 @@ export function buildStockMovements({
         stockForm: 'Silage',
         direction: 'out',
         quantityKg: group.totalKg,
-        source: 'Sale',
-        detail: `Sold on invoice (${group.count} bag${group.count === 1 ? '' : 's'})`,
+        source: sampleIssue ? 'Sample' : 'Sale',
+        detail: sampleIssue
+          ? `Issued as a sample (${group.count} bag${group.count === 1 ? '' : 's'})`
+          : `Sold on invoice (${group.count} bag${group.count === 1 ? '' : 's'})`,
         reference: invoiceRef,
         invoiceId: document.id,
         invoiceDocumentNumber: document.documentNumber ?? '',

@@ -436,6 +436,9 @@ export function getCommercialDocumentTypeLabel(document) {
   if (document?.documentType === 'proforma') {
     return 'Proforma'
   }
+  if (document?.documentType === 'sample') {
+    return 'Sample'
+  }
   if (document?.documentType === 'packing-list') {
     return 'Packing List'
   }
