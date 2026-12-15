@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mergeIncomingAppState } from './stateMerge.js'
 import { migrateSilageRecords } from './silageCodes.js'
+import { buildBaleCode, buildBaleSeriesCode, buildStockCode } from './stockCodes.js'
 import {
+  describeStockDeleteConfirm,
   matchBaleLabelRange,
   matchSilageLabelRange,
   planStockLineDelete,
@@ -27,22 +29,36 @@ const stuckLines = [
   },
 ]
 
+function numberedBrsBales(count = 119) {
+  const sourceStockCode = buildStockCode('2026-000', 'BRS')
+  const seriesCode = buildBaleSeriesCode(sourceStockCode, 100)
+  return Array.from({ length: count }, (_, index) => ({
+    id: `OPENING-STOCK-BAL-BRS-${String(index + 1).padStart(3, '0')}`,
+    baleSeriesCode: seriesCode,
+    baleCode: buildBaleCode(sourceStockCode, 100, index + 1),
+    baleWeightKg: 100,
+  }))
+}
+
 test('James SKUs: an unnumbered bag is bag 1, so labels 1–25 find it', () => {
   const labels = matchSilageLabelRange(stuckLines, '2026-024-SLG35-050', 1, 25)
   assert.equal(labels.ok, true)
   assert.equal(labels.records[0].id, 'odd-slg35')
 })
 
-test('Delete stock removes the whole silage line even when bag serial is missing', () => {
+test('Empty range deletes the whole silage line even when bag serial is missing', () => {
   const slg35 = planStockLineDelete({
     stockForm: 'Silage',
     stockCode: '2026-024-SLG35-050',
     silageRecords: stuckLines,
   })
   assert.equal(slg35.ok, true)
+  assert.equal(slg35.mode, 'line')
   assert.deepEqual(slg35.recordIds, ['odd-slg35'])
   assert.equal(slg35.count, 1)
   assert.equal(slg35.totalKg, 25)
+  assert.match(describeStockDeleteConfirm(slg35), /this stock line/)
+  assert.match(describeStockDeleteConfirm(slg35), /1 bag, 25 kg/)
 
   const slg25 = planStockLineDelete({
     stockForm: 'Silage',
@@ -52,6 +68,24 @@ test('Delete stock removes the whole silage line even when bag serial is missing
   assert.equal(slg25.ok, true)
   assert.deepEqual(slg25.recordIds, ['odd-slg25'])
   assert.equal(slg25.totalKg, 85)
+})
+
+test('Silage 1–1 deletes only that serial, not kilograms', () => {
+  const plan = planStockLineDelete({
+    stockForm: 'Silage',
+    stockCode: '2026-024-SLG35-050',
+    silageRecords: stuckLines,
+    start: 1,
+    end: 1,
+  })
+  assert.equal(plan.ok, true)
+  assert.equal(plan.mode, 'range')
+  assert.equal(plan.count, 1)
+  assert.equal(plan.totalKg, 25)
+  assert.equal(
+    describeStockDeleteConfirm(plan),
+    'Permanently delete 1 bag (25 kg) from 2026-024-SLG35-050 (numbers 1 to 1)?',
+  )
 })
 
 test('Label range 1–1 still finds an unnumbered bag', () => {
@@ -87,7 +121,49 @@ test('Union merge keeps tombstoned silage bags deleted', () => {
   assert.ok(merged.silageRecords.some((record) => record.id === 'odd-slg25'))
 })
 
-test('Baled line delete uses the whole series, not a kg range', () => {
+test('Bale 1–1 on numbered series 2026-000-BRS-100 deletes one bale, not 119', () => {
+  const balingRecords = numberedBrsBales(119)
+  const labels = matchBaleLabelRange(balingRecords, '2026-000-BRS-100', 1, 1)
+  assert.equal(labels.ok, true)
+  assert.equal(labels.records.length, 1)
+  assert.equal(labels.records[0].baleCode, '2026-000-BRS-100-01')
+
+  const plan = planStockLineDelete({
+    stockForm: 'Baled',
+    stockCode: '2026-000-BRS-100',
+    balingRecords,
+    start: 1,
+    end: 1,
+  })
+  assert.equal(plan.ok, true)
+  assert.equal(plan.mode, 'range')
+  assert.equal(plan.count, 1)
+  assert.equal(plan.totalKg, 100)
+  assert.deepEqual(plan.recordIds, ['OPENING-STOCK-BAL-BRS-001'])
+  assert.equal(
+    describeStockDeleteConfirm(plan),
+    'Permanently delete 1 bale (100 kg) from 2026-000-BRS-100 (numbers 1 to 1)?',
+  )
+})
+
+test('Empty range still deletes the whole numbered bale line', () => {
+  const balingRecords = numberedBrsBales(119)
+  const plan = planStockLineDelete({
+    stockForm: 'Baled',
+    stockCode: '2026-000-BRS-100',
+    balingRecords,
+  })
+  assert.equal(plan.ok, true)
+  assert.equal(plan.mode, 'line')
+  assert.equal(plan.count, 119)
+  assert.equal(plan.totalKg, 11900)
+  assert.equal(
+    describeStockDeleteConfirm(plan),
+    'Permanently delete this stock line? 119 bales, 11900 kg of 2026-000-BRS-100 still on hand will be removed.',
+  )
+})
+
+test('Unnumbered bale is serial 1, so labels and delete 1–1 find it', () => {
   const balingRecords = [
     {
       id: 'BAL-1',
@@ -97,9 +173,13 @@ test('Baled line delete uses the whole series, not a kg range', () => {
     },
   ]
   const oneToOne = matchBaleLabelRange(balingRecords, '2026-024-BRS-100', 1, 1)
-  assert.equal(oneToOne.ok, false)
-  assert.match(oneToOne.message, /numbers 100/)
-  assert.match(oneToOne.message, /100 kg/)
+  assert.equal(oneToOne.ok, true)
+  assert.equal(oneToOne.records[0].id, 'BAL-1')
+
+  const missing = matchBaleLabelRange(balingRecords, '2026-024-BRS-100', 2, 2)
+  assert.equal(missing.ok, false)
+  assert.match(missing.message, /numbers 1/)
+  assert.match(missing.message, /100 kg/)
 
   const plan = planStockLineDelete({
     stockForm: 'Baled',

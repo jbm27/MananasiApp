@@ -159,6 +159,7 @@ import {
   normalizeSilageDryMatterPercent,
 } from './silageCodes.js'
 import {
+  describeStockDeleteConfirm,
   matchBaleLabelRange,
   matchSilageLabelRange,
   planStockLineDelete,
@@ -9738,6 +9739,22 @@ function SilageProductionPage({
   )
 }
 
+function StockDeleteConfirmMessage({ plan }) {
+  const text = describeStockDeleteConfirm(plan)
+  const code = plan.stockCode
+  const index = text.indexOf(code)
+  if (index < 0) {
+    return text
+  }
+  return (
+    <>
+      {text.slice(0, index)}
+      <strong>{code}</strong>
+      {text.slice(index + code.length)}
+    </>
+  )
+}
+
 function StockPage({
   currentUser,
   employees,
@@ -9756,6 +9773,7 @@ function StockPage({
   invoiceDocuments,
   onDeleteBaledStock,
   onDeleteSilageStock,
+  onApplyStockLineDelete,
   onCreateStock,
   onDeleteStockCreation,
   dateFrom,
@@ -9943,11 +9961,14 @@ function StockPage({
   }
 
   function openStockDeleteDialog(row) {
+    const range = baleLabelRanges[row.stockCode] ?? {}
     const plan = planStockLineDelete({
       stockForm: row.stockForm,
       stockCode: row.stockCode,
       silageRecords,
       balingRecords,
+      start: range.start,
+      end: range.end,
     })
     if (!plan.ok) {
       setBaleLabelStatus(plan.message)
@@ -9960,9 +9981,19 @@ function StockPage({
     if (!stockDeleteDialog) {
       return
     }
-    const { stockForm, stockCode } = stockDeleteDialog
-    const result =
-      stockForm === 'Silage' ? onDeleteSilageStock(stockCode) : onDeleteBaledStock(stockCode)
+    const result = onApplyStockLineDelete
+      ? onApplyStockLineDelete(stockDeleteDialog)
+      : stockDeleteDialog.stockForm === 'Silage'
+        ? onDeleteSilageStock(
+            stockDeleteDialog.stockCode,
+            stockDeleteDialog.start,
+            stockDeleteDialog.end,
+          )
+        : onDeleteBaledStock(
+            stockDeleteDialog.stockCode,
+            stockDeleteDialog.start,
+            stockDeleteDialog.end,
+          )
     setBaleLabelStatus(result.message)
     setStockDeleteDialog(null)
   }
@@ -10335,8 +10366,8 @@ function StockPage({
 
       <p className="inline-hint">
         For baled fibre or silage stock, enter the first and last bag or bale number to print labels
-        for that range (for example, 96 and 100 to replace the last five labels). Those numbers are
-        bag/bale serials, not kilograms. Delete stock removes the whole line still on hand.
+        or delete that range (for example, 1 and 1 for a single bale). Those numbers are bag/bale
+        serials, not kilograms. Leave start and end empty to delete the whole line still on hand.
       </p>
       <div className="table-wrap">
         <table>
@@ -10533,10 +10564,7 @@ function StockPage({
           >
             <h3 id="stock-delete-dialog-title">Delete stock</h3>
             <p>
-              Permanently delete this stock line? {stockDeleteDialog.count}{' '}
-              {stockDeleteDialog.unit}
-              {stockDeleteDialog.count === 1 ? '' : 's'}, {stockDeleteDialog.totalKg} kg of{' '}
-              <strong>{stockDeleteDialog.stockCode}</strong> still on hand will be removed.
+              <StockDeleteConfirmMessage plan={stockDeleteDialog} />
             </p>
             <p className="inline-hint">This cannot be undone.</p>
             <div className="dialog-actions">
@@ -13865,7 +13893,17 @@ function App() {
     }
   }
 
-  function handleDeleteBaledStock(baleSeriesCode) {
+  function handleApplyStockLineDelete(plan) {
+    if (!canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)) {
+      return { ok: false, message: 'You do not have permission to delete stock.' }
+    }
+    if (!plan?.ok) {
+      return plan ?? { ok: false, message: 'Nothing to delete.' }
+    }
+    return applyStockLineDeletePlan(plan)
+  }
+
+  function handleDeleteBaledStock(baleSeriesCode, start, end) {
     if (!canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)) {
       return { ok: false, message: 'You do not have permission to delete stock.' }
     }
@@ -13874,6 +13912,8 @@ function App() {
       stockCode: baleSeriesCode,
       silageRecords,
       balingRecords,
+      start,
+      end,
     })
     if (!plan.ok) {
       return plan
@@ -13881,7 +13921,7 @@ function App() {
     return applyStockLineDeletePlan(plan)
   }
 
-  function handleDeleteSilageStock(seriesCode) {
+  function handleDeleteSilageStock(seriesCode, start, end) {
     if (!canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)) {
       return { ok: false, message: 'You do not have permission to delete stock.' }
     }
@@ -13890,6 +13930,8 @@ function App() {
       stockCode: seriesCode,
       silageRecords,
       balingRecords,
+      start,
+      end,
     })
     if (!plan.ok) {
       return plan
@@ -15017,6 +15059,7 @@ function App() {
                 invoiceDocuments={invoiceDocuments}
                 onDeleteBaledStock={handleDeleteBaledStock}
                 onDeleteSilageStock={handleDeleteSilageStock}
+                onApplyStockLineDelete={handleApplyStockLineDelete}
                 onCreateStock={handleCreateStock}
                 onDeleteStockCreation={handleDeleteStockCreation}
                 dateFrom={stockDateFrom}
