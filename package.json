@@ -9,6 +9,7 @@
     "dev:server": "npm run dev --prefix server",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "node --test src/stockCreationDashboard.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

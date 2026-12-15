@@ -9,7 +9,11 @@ import {
   isBaleHeldInStock,
 } from './fibreFinishing.js'
 import { getSilageBagSeriesCode, getSilageRecordSerial } from './silageCodes.js'
-import { applyStockCreations, appendStockCreationMovements } from './stockCreation.js'
+import {
+  applyStockCreations,
+  appendStockCreationMovements,
+  classifyStockCreationForm,
+} from './stockCreation.js'
 import { brushingOutputCodes, buildStockCode, canonicalizeFibreStockCode } from './stockCodes.js'
 
 function normalizeBatchNumber(batchNumber) {
@@ -288,45 +292,92 @@ export function computeAbsoluteStockCatalog({
     }))
     .filter((item) => item.totalKg > 0)
 
-  const baledStockRows = Object.values(
-    balingRecords.filter(isBaleHeldInStock).reduce((map, item) => {
-      const seriesCode = canonicalizeFibreStockCode(item.baleSeriesCode)
-      if (!map[seriesCode]) {
-        map[seriesCode] = {
-          stockCode: seriesCode,
-          batchNumber: normalizeBatchNumber(item.batchNumber),
-          totalKg: 0,
-          stockForm: 'Baled',
-          quantityLabel: 0,
-        }
+  const heldBales = (balingRecords ?? []).filter(isBaleHeldInStock)
+  const baledMap = heldBales.reduce((map, item) => {
+    const seriesCode = canonicalizeFibreStockCode(item.baleSeriesCode)
+    if (!map[seriesCode]) {
+      map[seriesCode] = {
+        stockCode: seriesCode,
+        batchNumber: normalizeBatchNumber(item.batchNumber),
+        totalKg: 0,
+        stockForm: 'Baled',
+        quantityLabel: 0,
       }
-      map[seriesCode].totalKg += item.baleWeightKg
-      map[seriesCode].quantityLabel += 1
-      return map
-    }, {}),
-  ).map((item) => ({
+    }
+    map[seriesCode].totalKg += item.baleWeightKg
+    map[seriesCode].quantityLabel += 1
+    return map
+  }, {})
+  const baledCreationIds = new Set(
+    (balingRecords ?? []).map((record) => record.stockCreationId).filter(Boolean),
+  )
+  for (const creation of stockCreations ?? []) {
+    if (classifyStockCreationForm(creation) !== 'Baled' || baledCreationIds.has(creation.id)) {
+      continue
+    }
+    const seriesCode = canonicalizeFibreStockCode(creation.stockCode)
+    const kg = Number(creation.quantityKg) || 0
+    if (!seriesCode || kg <= 0) {
+      continue
+    }
+    if (!baledMap[seriesCode]) {
+      baledMap[seriesCode] = {
+        stockCode: seriesCode,
+        batchNumber: normalizeBatchNumber(creation.batchNumber),
+        totalKg: 0,
+        stockForm: 'Baled',
+        quantityLabel: 0,
+      }
+    }
+    baledMap[seriesCode].totalKg += kg
+    baledMap[seriesCode].quantityLabel += Number(creation.baleCount) || 0
+  }
+  const baledStockRows = Object.values(baledMap).map((item) => ({
     ...item,
     totalKg: Number(item.totalKg.toFixed(1)),
     productSuffix: getProductSuffixFromStockCode(item.stockCode, 'Baled'),
   }))
 
-  const silageStockRows = Object.values(
-    silageRecords.reduce((map, item) => {
-      const seriesCode = getSilageBagSeriesCode(item)
-      if (!map[seriesCode]) {
-        map[seriesCode] = {
-          stockCode: seriesCode,
-          batchNumber: normalizeBatchNumber(item.batchNumber),
-          totalKg: 0,
-          stockForm: 'Silage',
-          quantityLabel: 0,
-        }
+  const silageMap = (silageRecords ?? []).reduce((map, item) => {
+    const seriesCode = getSilageBagSeriesCode(item)
+    if (!map[seriesCode]) {
+      map[seriesCode] = {
+        stockCode: seriesCode,
+        batchNumber: normalizeBatchNumber(item.batchNumber),
+        totalKg: 0,
+        stockForm: 'Silage',
+        quantityLabel: 0,
       }
-      map[seriesCode].totalKg += item.massKg
-      map[seriesCode].quantityLabel += 1
-      return map
-    }, {}),
-  ).map((item) => ({
+    }
+    map[seriesCode].totalKg += item.massKg
+    map[seriesCode].quantityLabel += 1
+    return map
+  }, {})
+  const silageCreationIds = new Set(
+    (silageRecords ?? []).map((record) => record.stockCreationId).filter(Boolean),
+  )
+  for (const creation of stockCreations ?? []) {
+    if (classifyStockCreationForm(creation) !== 'Silage' || silageCreationIds.has(creation.id)) {
+      continue
+    }
+    const seriesCode = canonicalizeFibreStockCode(creation.stockCode)
+    const kg = Number(creation.quantityKg) || 0
+    if (!seriesCode || kg <= 0) {
+      continue
+    }
+    if (!silageMap[seriesCode]) {
+      silageMap[seriesCode] = {
+        stockCode: seriesCode,
+        batchNumber: normalizeBatchNumber(creation.batchNumber),
+        totalKg: 0,
+        stockForm: 'Silage',
+        quantityLabel: 0,
+      }
+    }
+    silageMap[seriesCode].totalKg += kg
+    silageMap[seriesCode].quantityLabel += Number(creation.baleCount) || 0
+  }
+  const silageStockRows = Object.values(silageMap).map((item) => ({
     ...item,
     totalKg: Number(item.totalKg.toFixed(1)),
     productSuffix: getProductSuffixFromStockCode(item.stockCode, 'Silage'),

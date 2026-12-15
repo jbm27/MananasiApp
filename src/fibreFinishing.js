@@ -455,7 +455,15 @@ export function collectCardedStockRows(shifts = [], invoiceStockIssues = [], sto
     }
   }
   for (const creation of stockCreations ?? []) {
-    if (creation?.stockForm !== 'Carded') {
+    const form = String(creation?.stockForm ?? '').trim().toLowerCase()
+    const looksCarded =
+      form === 'carded' ||
+      (form !== 'loose' &&
+        form !== 'baled' &&
+        form !== 'silage' &&
+        Array.isArray(creation?.bales) &&
+        creation.bales.length > 0)
+    if (!looksCarded) {
       continue
     }
     addCardedBales(map, creation.stockCode, creation.batchNumber, creation.bales)

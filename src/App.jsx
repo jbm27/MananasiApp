@@ -127,7 +127,6 @@ import {
   balancesByStockCode,
   cardingLineStockDeltas,
   cuttingStockDeltas,
-  collectCardedStockRows,
   describeCardedSaleShortfall,
   describeStockShortfall,
   summarizeCardedDashboard,
@@ -148,12 +147,7 @@ import {
   purificationStockDeltas,
 } from './fibreFinishing.js'
 import { mergeOpeningStockRecords } from './openingStockSeed.js'
-import {
-  BALED_STOCK_GRADES,
-  LOOSE_STOCK_GRADES,
-  applyStockCreations,
-  normalizeStockCreation,
-} from './stockCreation.js'
+import { BALED_STOCK_GRADES, LOOSE_STOCK_GRADES, normalizeStockCreation } from './stockCreation.js'
 import {
   SILAGE_DRY_MATTER_OPTIONS,
   buildSilageBagCode,
@@ -9767,8 +9761,6 @@ function StockPage({
   onSelectedBatchFilterChange,
   availableBatches,
 }) {
-  const { section: stockSection } = usePageSection()
-  const showStockOverview = !stockSection
   const [baleLabelRanges, setBaleLabelRanges] = useState({})
   const [baleLabelStatus, setBaleLabelStatus] = useState('')
   const [silageLabelDialog, setSilageLabelDialog] = useState(null)
@@ -9801,92 +9793,26 @@ function StockPage({
       : stockCreationList.filter(
           (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
         )
-  const heldBales = (balingRecords ?? []).filter(isBaleHeldInStock)
   const batchScoped = (rows) =>
     showAbsoluteStock || selectedBatchFilter === 'all'
       ? rows
       : rows.filter((row) => normalizeBatchNumber(row.batchNumber) === selectedBatchFilter)
 
-  const stockMap = computeLooseStockMap({
-    dryingRecords,
-    brushingStockMovements,
-    brushingDailyRecords,
-    balingRecords,
-    invoiceStockIssues,
-    purificationRuns,
-    cardingShifts,
-    purificationReceipts,
-    cuttingRecords,
-    stockCreations,
-    countMovements: true,
-  })
-
-  const looseStockRows = batchScoped(
-    Object.values(stockMap)
-      .map((item) => ({
-        ...item,
-        totalKg: Number(item.totalKg.toFixed(1)),
-        stockForm: 'Loose',
-        quantityLabel: null,
-      }))
-      .filter((item) => item.totalKg > 0),
+  const stockRows = batchScoped(
+    computeAbsoluteStockCatalog({
+      dryingRecords,
+      brushingStockMovements,
+      brushingDailyRecords,
+      balingRecords,
+      silageRecords,
+      invoiceStockIssues,
+      purificationRuns,
+      cardingShifts,
+      purificationReceipts,
+      cuttingRecords,
+      stockCreations,
+    }),
   )
-
-  const baledStockRows = batchScoped(Object.values(
-    heldBales.reduce((map, item) => {
-      const seriesCode = canonicalizeFibreStockCode(item.baleSeriesCode)
-      if (!map[seriesCode]) {
-        map[seriesCode] = {
-          stockCode: seriesCode,
-          batchNumber: normalizeBatchNumber(item.batchNumber),
-          totalKg: 0,
-          stockForm: 'Baled',
-          quantityLabel: 0,
-        }
-      }
-      map[seriesCode].totalKg += item.baleWeightKg
-      map[seriesCode].quantityLabel += 1
-      return map
-    }, {}),
-  ).map((item) => ({
-    ...item,
-    totalKg: Number(item.totalKg.toFixed(1)),
-  })))
-
-  const silageStockRows = batchScoped(Object.values(
-    (silageRecords ?? []).reduce((map, item) => {
-      const seriesCode = getSilageBagSeriesCode(item)
-      if (!map[seriesCode]) {
-        map[seriesCode] = {
-          stockCode: seriesCode,
-          batchNumber: normalizeBatchNumber(item.batchNumber),
-          totalKg: 0,
-          stockForm: 'Silage',
-          quantityLabel: 0,
-        }
-      }
-      map[seriesCode].totalKg += item.massKg
-      map[seriesCode].quantityLabel += 1
-      return map
-    }, {}),
-  ).map((item) => ({
-    ...item,
-    totalKg: Number(item.totalKg.toFixed(1)),
-  })))
-
-  const cardedStockRows = batchScoped(collectCardedStockRows(
-    cardingShifts,
-    invoiceStockIssues,
-    stockCreations,
-  ))
-  const stockFormOrder = { Loose: 0, Baled: 1, Carded: 2, Silage: 3 }
-  const stockRows = [...looseStockRows, ...baledStockRows, ...cardedStockRows, ...silageStockRows].sort((a, b) => {
-    const formDiff = stockFormOrder[a.stockForm] - stockFormOrder[b.stockForm]
-    if (formDiff !== 0) {
-      return formDiff
-    }
-    return a.stockCode.localeCompare(b.stockCode)
-  })
   const totalAvailableKg = Number(stockRows.reduce((sum, row) => sum + row.totalKg, 0).toFixed(1))
   const stockSummary = summarizeStockDashboard(stockRows)
   const cutSummary = summarizeCutDashboard(stockRows)
@@ -10169,7 +10095,6 @@ function StockPage({
   return (
     <section className="panel">
       <h2>Stock</h2>
-      {showStockOverview ? (
       <>
       <h3>Stock summary</h3>
       <div className="kpi-grid" aria-label="Stock summary">
@@ -10211,7 +10136,6 @@ function StockPage({
         one total.
       </p>
       </>
-      ) : null}
 
       <div className="form-grid">
         <label>
@@ -10466,7 +10390,6 @@ function StockPage({
         </CollapsibleSection>
       ) : null}
 
-      {showStockOverview ? (
       <>
       <div className="kpi-grid">
         <article className="card">
@@ -10567,7 +10490,6 @@ function StockPage({
       </div>
       {baleLabelStatus ? <p className="inline-hint">{baleLabelStatus}</p> : null}
       </>
-      ) : null}
 
       <CollapsibleSection
         sectionId="movements"
@@ -12099,7 +12021,10 @@ function App() {
         ...records.map((record) => normalizeBatchNumber(record.batchNumber)),
         ...haulageTrips.map((trip) => normalizeBatchNumber(trip.batchNumber)),
         ...decorticationRecords.map((record) => normalizeBatchNumber(record.batchNumber)),
+        ...dryingRecords.map((record) => normalizeBatchNumber(record.batchNumber)),
+        ...balingRecords.map((record) => normalizeBatchNumber(record.batchNumber)),
         ...silageRecords.map((record) => normalizeBatchNumber(record.batchNumber)),
+        ...stockCreations.map((record) => normalizeBatchNumber(record.batchNumber)),
       ].filter(Boolean),
     )
     const sorted = Array.from(batches).sort()
@@ -12108,7 +12033,16 @@ function App() {
       return [active, ...sorted.filter((batch) => batch !== active)]
     }
     return sorted
-  }, [activeBatchNumber, records, haulageTrips, decorticationRecords, silageRecords])
+  }, [
+    activeBatchNumber,
+    records,
+    haulageTrips,
+    decorticationRecords,
+    dryingRecords,
+    balingRecords,
+    silageRecords,
+    stockCreations,
+  ])
   const availableLooseStockOptions = useMemo(() => {
     const stockMap = computeLooseStockMap({
       dryingRecords,
