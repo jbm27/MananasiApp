@@ -1228,6 +1228,10 @@ th {
   margin-top: 0;
 }
 
+.dialog-panel strong {
+  white-space: nowrap;
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

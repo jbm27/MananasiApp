@@ -1,4 +1,4 @@
-/** Delete a stock table line (whole series), not a kg-as-bag-number range. */
+/** Plan stock deletes. Start/end are bag or bale serials, not kilograms. */
 
 import { isBaleHeldInStock } from './fibreFinishing.js'
 import {
@@ -13,7 +13,12 @@ function baleSerialFromCode(baleCode) {
 }
 
 export function effectiveBaleSerial(record) {
-  const serial = Number(baleSerialFromCode(record?.baleCode))
+  const code = String(record?.baleCode ?? '')
+  const series = canonicalizeFibreStockCode(record?.baleSeriesCode ?? '')
+  if (series && (!code || code === series || !code.startsWith(`${series}-`))) {
+    return 1
+  }
+  const serial = Number(baleSerialFromCode(code))
   if (!Number.isFinite(serial) || serial <= 0) {
     return 1
   }
@@ -31,6 +36,12 @@ export function collectHeldBaleSeriesRecords(balingRecords, seriesCode) {
       isBaleHeldInStock(record) &&
       canonicalizeFibreStockCode(record.baleSeriesCode) === canonical,
   )
+}
+
+export function isEmptyStockSerialRange(start, end) {
+  const startEmpty = start === undefined || start === null || String(start).trim() === ''
+  const endEmpty = end === undefined || end === null || String(end).trim() === ''
+  return startEmpty && endEmpty
 }
 
 export function parseStockSerialRange(start, end) {
@@ -155,56 +166,113 @@ function unusedStockCreationIds(recordsToRemove, remainingRecords) {
   )
 }
 
+function unitWord(unit, count) {
+  return `${unit}${count === 1 ? '' : 's'}`
+}
+
+export function describeStockDeleteConfirm(plan) {
+  if (!plan?.ok) {
+    return ''
+  }
+  const units = unitWord(plan.unit, plan.count)
+  if (plan.mode === 'range') {
+    return `Permanently delete ${plan.count} ${units} (${plan.totalKg} kg) from ${plan.stockCode} (numbers ${plan.start} to ${plan.end})?`
+  }
+  return `Permanently delete this stock line? ${plan.count} ${units}, ${plan.totalKg} kg of ${plan.stockCode} still on hand will be removed.`
+}
+
+function formConfig(stockForm) {
+  if (stockForm === 'Silage') {
+    return {
+      stockForm: 'Silage',
+      collectionKey: 'silageRecords',
+      kgField: 'massKg',
+      unit: 'bag',
+      matcher: matchSilageLabelRange,
+      collect: collectSilageSeriesRecords,
+      emptyMessage: (stockCode) => `No silage bags found in ${stockCode}.`,
+    }
+  }
+  if (stockForm === 'Baled') {
+    return {
+      stockForm: 'Baled',
+      collectionKey: 'balingRecords',
+      kgField: 'baleWeightKg',
+      unit: 'bale',
+      matcher: matchBaleLabelRange,
+      collect: collectHeldBaleSeriesRecords,
+      emptyMessage: (stockCode) => `No bales found in ${stockCode}.`,
+    }
+  }
+  return null
+}
+
+function buildDeletePlan({ config, stockCode, records, allRecords, mode, start, end }) {
+  const removeIds = new Set(
+    records.map((record) => String(record.id)).filter((id) => id && id !== 'undefined'),
+  )
+  const remaining = allRecords.filter((record) => !removeIds.has(String(record.id)))
+  return {
+    ok: true,
+    stockForm: config.stockForm,
+    stockCode,
+    mode,
+    start: mode === 'range' ? start : undefined,
+    end: mode === 'range' ? end : undefined,
+    records,
+    recordIds: [...removeIds],
+    collectionKey: config.collectionKey,
+    stockCreationIds: unusedStockCreationIds(records, remaining),
+    count: records.length,
+    totalKg: totalKgOf(records, config.kgField),
+    unit: config.unit,
+  }
+}
+
 export function planStockLineDelete({
   stockForm,
   stockCode,
   silageRecords = [],
   balingRecords = [],
+  start,
+  end,
 }) {
-  if (stockForm === 'Silage') {
-    const records = collectSilageSeriesRecords(silageRecords, stockCode)
-    if (records.length === 0) {
-      return { ok: false, message: `No silage bags found in ${stockCode}.` }
-    }
-    const removeIds = new Set(records.map((record) => String(record.id)).filter((id) => id && id !== 'undefined'))
-    const remaining = silageRecords.filter((record) => !removeIds.has(String(record.id)))
+  const config = formConfig(stockForm)
+  if (!config) {
     return {
-      ok: true,
-      stockForm: 'Silage',
-      stockCode,
-      records,
-      recordIds: [...removeIds],
-      collectionKey: 'silageRecords',
-      stockCreationIds: unusedStockCreationIds(records, remaining),
-      count: records.length,
-      totalKg: totalKgOf(records, 'massKg'),
-      unit: 'bag',
+      ok: false,
+      message: 'Only baled fibre or silage stock lines can be deleted from this table.',
     }
   }
 
-  if (stockForm === 'Baled') {
-    const records = collectHeldBaleSeriesRecords(balingRecords, stockCode)
-    if (records.length === 0) {
-      return { ok: false, message: `No bales found in ${stockCode}.` }
+  const allRecords = stockForm === 'Silage' ? silageRecords : balingRecords
+  const emptyRange = isEmptyStockSerialRange(start, end)
+
+  if (!emptyRange) {
+    const matched = config.matcher(allRecords, stockCode, start, end)
+    if (!matched.ok) {
+      return matched
     }
-    const removeIds = new Set(records.map((record) => String(record.id)).filter((id) => id && id !== 'undefined'))
-    const remaining = balingRecords.filter((record) => !removeIds.has(String(record.id)))
-    return {
-      ok: true,
-      stockForm: 'Baled',
+    return buildDeletePlan({
+      config,
       stockCode,
-      records,
-      recordIds: [...removeIds],
-      collectionKey: 'balingRecords',
-      stockCreationIds: unusedStockCreationIds(records, remaining),
-      count: records.length,
-      totalKg: totalKgOf(records, 'baleWeightKg'),
-      unit: 'bale',
-    }
+      records: matched.records,
+      allRecords,
+      mode: 'range',
+      start: matched.start,
+      end: matched.end,
+    })
   }
 
-  return {
-    ok: false,
-    message: 'Only baled fibre or silage stock lines can be deleted from this table.',
+  const records = config.collect(allRecords, stockCode)
+  if (records.length === 0) {
+    return { ok: false, message: config.emptyMessage(stockCode) }
   }
+  return buildDeletePlan({
+    config,
+    stockCode,
+    records,
+    allRecords,
+    mode: 'line',
+  })
 }
