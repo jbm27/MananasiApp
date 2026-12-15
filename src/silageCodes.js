@@ -127,6 +127,15 @@ export function getSilageRecordSerial(record) {
   return getSilageBagSerialFromCode(record?.bagCode ?? '', record)
 }
 
+/** Missing bag numbers are treated as bag 1 so a lone unnumbered bag can be labelled or deleted. */
+export function effectiveSilageSerial(record) {
+  const serial = Number(getSilageRecordSerial(record))
+  if (!Number.isFinite(serial) || serial <= 0) {
+    return 1
+  }
+  return serial
+}
+
 export function getSilageBagSeriesCode(record) {
   const bagCode = migrateLegacySilageBagCode(record.bagCode ?? '', record)
   const parsed = parseSilageBagCode(bagCode, record)
@@ -151,4 +160,73 @@ export function migrateSilageRecord(record) {
     bagCode,
     dryMatterPercent: parsed?.dm ?? record.dryMatterPercent ?? 35,
   }
+}
+
+function bagIdentity(record) {
+  const parsed = parseSilageBagCode(record.bagCode, record)
+  const series = getSilageBagSeriesCode(record)
+  return {
+    parsed,
+    series,
+    serial: getSilageRecordSerial(record),
+    batch: parsed?.batch ?? record.batchNumber,
+    massKg: parsed?.massKg ?? record.massKg,
+    dm: parsed?.dm ?? record.dryMatterPercent ?? 35,
+  }
+}
+
+/**
+ * Give every silage bag a unique serial inside its series.
+ * Unnumbered bags (series code only, serial 0) become 0001, 0002, …
+ */
+export function migrateSilageRecords(records) {
+  if (!Array.isArray(records)) {
+    return records
+  }
+  const prepared = records.map((record, index) => ({
+    record: migrateSilageRecord(record),
+    index,
+  }))
+  const usedCodes = new Set()
+  const maxSerial = new Map()
+  const byIndex = new Map()
+
+  for (const entry of prepared) {
+    const identity = bagIdentity(entry.record)
+    if (!identity.series || identity.serial <= 0) {
+      continue
+    }
+    const bagCode = buildSilageBagCode(identity.batch, identity.massKg, identity.serial, identity.dm)
+    usedCodes.add(bagCode)
+    maxSerial.set(identity.series, Math.max(maxSerial.get(identity.series) ?? 0, identity.serial))
+    const id = entry.record.id || `SLG-${identity.series}-${String(identity.serial).padStart(4, '0')}`
+    byIndex.set(entry.index, { ...entry.record, id, bagCode })
+  }
+
+  const missing = prepared
+    .filter((entry) => !byIndex.has(entry.index))
+    .sort((left, right) => {
+      const idCompare = String(left.record.id ?? '').localeCompare(String(right.record.id ?? ''))
+      return idCompare !== 0 ? idCompare : left.index - right.index
+    })
+
+  for (const entry of missing) {
+    const identity = bagIdentity(entry.record)
+    if (!identity.series) {
+      byIndex.set(entry.index, entry.record)
+      continue
+    }
+    let serial = (maxSerial.get(identity.series) ?? 0) + 1
+    let bagCode = buildSilageBagCode(identity.batch, identity.massKg, serial, identity.dm)
+    while (usedCodes.has(bagCode)) {
+      serial += 1
+      bagCode = buildSilageBagCode(identity.batch, identity.massKg, serial, identity.dm)
+    }
+    usedCodes.add(bagCode)
+    maxSerial.set(identity.series, serial)
+    const id = entry.record.id || `SLG-${identity.series}-${String(serial).padStart(4, '0')}`
+    byIndex.set(entry.index, { ...entry.record, id, bagCode })
+  }
+
+  return prepared.map((entry) => byIndex.get(entry.index) ?? entry.record)
 }

@@ -158,6 +158,11 @@ import {
   migrateLegacySilageBagCode,
   normalizeSilageDryMatterPercent,
 } from './silageCodes.js'
+import {
+  matchBaleLabelRange,
+  matchSilageLabelRange,
+  planStockLineDelete,
+} from './stockLineDelete.js'
 
 import AppNav from './AppNav.jsx'
 import { labelForPath } from './appNavigation.js'
@@ -9876,69 +9881,34 @@ function StockPage({
 
   function handlePrintBaleSeriesLabels(baleSeriesCode) {
     const range = baleLabelRanges[baleSeriesCode] ?? {}
-    const start = Number(range.start)
-    const end = Number(range.end)
-    if (Number.isNaN(start) || Number.isNaN(end) || start < 1 || end < start) {
-      setBaleLabelStatus('Enter a valid start and end bale number (start must be less than or equal to end).')
-      return
-    }
-
-    const records = balingRecords
-      .filter(
-        (record) =>
-          isBaleHeldInStock(record) &&
-          canonicalizeFibreStockCode(record.baleSeriesCode) ===
-            canonicalizeFibreStockCode(baleSeriesCode),
-      )
-      .filter((record) => {
-        const serial = getBaleSerialFromCode(record.baleCode)
-        return serial >= start && serial <= end
-      })
-      .sort((a, b) => getBaleSerialFromCode(a.baleCode) - getBaleSerialFromCode(b.baleCode))
-
-    if (records.length === 0) {
-      setBaleLabelStatus(`No bales found in ${baleSeriesCode} for numbers ${start} to ${end}.`)
+    const result = matchBaleLabelRange(balingRecords, baleSeriesCode, range.start, range.end)
+    if (!result.ok) {
+      setBaleLabelStatus(result.message)
       return
     }
 
     printBaleLabelsPdf(
-      records,
-      `bale-labels-${baleSeriesCode}-${start}-${end}.pdf`,
+      result.records,
+      `bale-labels-${baleSeriesCode}-${result.start}-${result.end}.pdf`,
     )
     setBaleLabelStatus(
-      `Generated ${records.length} label(s) for ${baleSeriesCode} (bales ${start} to ${end}).`,
+      `Generated ${result.records.length} label(s) for ${baleSeriesCode} (bales ${result.start} to ${result.end}).`,
     )
   }
 
   function handlePrintSilageSeriesLabels(seriesCode) {
     const range = baleLabelRanges[seriesCode] ?? {}
-    const start = Number(range.start)
-    const end = Number(range.end)
-    if (Number.isNaN(start) || Number.isNaN(end) || start < 1 || end < start) {
-      setBaleLabelStatus(
-        'Enter a valid start and end bag number (start must be less than or equal to end).',
-      )
-      return
-    }
-
-    const records = silageRecords
-      .filter((record) => getSilageBagSeriesCode(record) === seriesCode)
-      .filter((record) => {
-        const serial = getSilageRecordSerial(record)
-        return serial >= start && serial <= end
-      })
-      .sort((a, b) => getSilageRecordSerial(a) - getSilageRecordSerial(b))
-
-    if (records.length === 0) {
-      setBaleLabelStatus(`No silage bags found in ${seriesCode} for numbers ${start} to ${end}.`)
+    const result = matchSilageLabelRange(silageRecords, seriesCode, range.start, range.end)
+    if (!result.ok) {
+      setBaleLabelStatus(result.message)
       return
     }
 
     setSilageLabelDialog({
       seriesCode,
-      records,
-      start,
-      end,
+      records: result.records,
+      start: result.start,
+      end: result.end,
       baggingDate: new Date().toISOString().slice(0, 10),
     })
   }
@@ -9972,67 +9942,27 @@ function StockPage({
     handlePrintBaleSeriesLabels(row.stockCode)
   }
 
-  function getStockSerialRange(seriesCode) {
-    const range = baleLabelRanges[seriesCode] ?? {}
-    const start = Number(range.start)
-    const end = Number(range.end)
-    return { start, end }
-  }
-
   function openStockDeleteDialog(row) {
-    const { start, end } = getStockSerialRange(row.stockCode)
-    if (Number.isNaN(start) || Number.isNaN(end) || start < 1 || end < start) {
-      setBaleLabelStatus(
-        'Enter a valid start and end number before deleting stock (start must be less than or equal to end).',
-      )
-      return
-    }
-
-    const matchingRecords =
-      row.stockForm === 'Silage'
-        ? silageRecords
-            .filter((record) => getSilageBagSeriesCode(record) === row.stockCode)
-            .filter((record) => {
-              const serial = getSilageRecordSerial(record)
-              return serial >= start && serial <= end
-            })
-        : balingRecords
-            .filter(
-              (record) =>
-                isBaleHeldInStock(record) &&
-                canonicalizeFibreStockCode(record.baleSeriesCode) ===
-                  canonicalizeFibreStockCode(row.stockCode),
-            )
-            .filter((record) => {
-              const serial = getBaleSerialFromCode(record.baleCode)
-              return serial >= start && serial <= end
-            })
-
-    if (matchingRecords.length === 0) {
-      setBaleLabelStatus(
-        `No ${row.stockForm === 'Silage' ? 'bags' : 'bales'} found in ${row.stockCode} for numbers ${start} to ${end}.`,
-      )
-      return
-    }
-
-    setStockDeleteDialog({
+    const plan = planStockLineDelete({
       stockForm: row.stockForm,
       stockCode: row.stockCode,
-      start,
-      end,
-      count: matchingRecords.length,
+      silageRecords,
+      balingRecords,
     })
+    if (!plan.ok) {
+      setBaleLabelStatus(plan.message)
+      return
+    }
+    setStockDeleteDialog(plan)
   }
 
   function confirmStockDelete() {
     if (!stockDeleteDialog) {
       return
     }
-    const { stockForm, stockCode, start, end } = stockDeleteDialog
+    const { stockForm, stockCode } = stockDeleteDialog
     const result =
-      stockForm === 'Silage'
-        ? onDeleteSilageStock(stockCode, start, end)
-        : onDeleteBaledStock(stockCode, start, end)
+      stockForm === 'Silage' ? onDeleteSilageStock(stockCode) : onDeleteBaledStock(stockCode)
     setBaleLabelStatus(result.message)
     setStockDeleteDialog(null)
   }
@@ -10403,8 +10333,9 @@ function StockPage({
       </div>
 
       <p className="inline-hint">
-        For baled fibre or silage stock, enter the first and last bale number in a series to print
-        labels only for that range (for example, 96 and 100 to replace the last five labels).
+        For baled fibre or silage stock, enter the first and last bag or bale number to print labels
+        for that range (for example, 96 and 100 to replace the last five labels). Those numbers are
+        bag/bale serials, not kilograms. Delete stock removes the whole line still on hand.
       </p>
       <div className="table-wrap">
         <table>
@@ -10412,9 +10343,9 @@ function StockPage({
             <tr>
               <th>Stock Code</th>
               <th>Total Available (kg)</th>
-              <th>Bale Quantity</th>
-              <th>Start bale #</th>
-              <th>End bale #</th>
+              <th>Bales / bags</th>
+              <th>Start #</th>
+              <th>End #</th>
               <th></th>
             </tr>
           </thead>
@@ -10437,7 +10368,7 @@ function StockPage({
                         updateBaleLabelRange(row.stockCode, 'start', event.target.value)
                       }
                       placeholder="1"
-                      aria-label={`Start bale number for ${row.stockCode}`}
+                      aria-label={`Start bag or bale number for ${row.stockCode}`}
                     />
                   ) : (
                     '—'
@@ -10454,7 +10385,7 @@ function StockPage({
                         updateBaleLabelRange(row.stockCode, 'end', event.target.value)
                       }
                       placeholder={String(row.quantityLabel)}
-                      aria-label={`End bale number for ${row.stockCode}`}
+                      aria-label={`End bag or bale number for ${row.stockCode}`}
                     />
                   ) : (
                     '—'
@@ -10488,7 +10419,17 @@ function StockPage({
           </tbody>
         </table>
       </div>
-      {baleLabelStatus ? <p className="inline-hint">{baleLabelStatus}</p> : null}
+      {baleLabelStatus ? (
+        <p
+          className={
+            /^(Deleted|Generated)\b/.test(baleLabelStatus)
+              ? 'inline-hint'
+              : 'inline-hint status-error'
+          }
+        >
+          {baleLabelStatus}
+        </p>
+      ) : null}
       </>
 
       <CollapsibleSection
@@ -10591,10 +10532,10 @@ function StockPage({
           >
             <h3 id="stock-delete-dialog-title">Delete stock</h3>
             <p>
-              Permanently delete {stockDeleteDialog.count}{' '}
-              {stockDeleteDialog.stockForm === 'Silage' ? 'bag(s)' : 'bale(s)'} from{' '}
-              <strong>{stockDeleteDialog.stockCode}</strong> (numbers {stockDeleteDialog.start} to{' '}
-              {stockDeleteDialog.end})?
+              Permanently delete this stock line? {stockDeleteDialog.count}{' '}
+              {stockDeleteDialog.unit}
+              {stockDeleteDialog.count === 1 ? '' : 's'}, {stockDeleteDialog.totalKg} kg of{' '}
+              <strong>{stockDeleteDialog.stockCode}</strong> still on hand will be removed.
             </p>
             <p className="inline-hint">This cannot be undone.</p>
             <div className="dialog-actions">
@@ -13904,63 +13845,55 @@ function App() {
     ])
   }
 
-  function handleDeleteBaledStock(baleSeriesCode, startSerial, endSerial) {
-    if (!canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)) {
-      return { ok: false, message: 'You do not have permission to delete stock.' }
+  function applyStockLineDeletePlan(plan) {
+    const removeIds = new Set(plan.recordIds)
+    if (plan.collectionKey === 'silageRecords') {
+      setSilageRecords((prev) => prev.filter((record) => !removeIds.has(String(record.id))))
+    } else {
+      setBalingRecords((prev) => prev.filter((record) => !removeIds.has(String(record.id))))
     }
-    const idsToDelete = new Set(
-      balingRecords
-        .filter(
-        (record) =>
-          isBaleHeldInStock(record) &&
-          canonicalizeFibreStockCode(record.baleSeriesCode) ===
-            canonicalizeFibreStockCode(baleSeriesCode),
-      )
-        .filter((record) => {
-          const serial = getBaleSerialFromCode(record.baleCode)
-          return serial >= startSerial && serial <= endSerial
-        })
-        .map((record) => record.id),
-    )
-    if (idsToDelete.size === 0) {
-      return {
-        ok: false,
-        message: `No bales found in ${baleSeriesCode} for numbers ${startSerial} to ${endSerial}.`,
-      }
+    markEntitiesDeleted(plan.collectionKey, plan.recordIds)
+    if (plan.stockCreationIds.length > 0) {
+      const creationIds = new Set(plan.stockCreationIds.map(String))
+      setStockCreations((prev) => prev.filter((item) => !creationIds.has(String(item.id))))
+      markEntitiesDeleted('stockCreations', plan.stockCreationIds)
     }
-    setBalingRecords((prev) => prev.filter((record) => !idsToDelete.has(record.id)))
-    markEntitiesDeleted('balingRecords', Array.from(idsToDelete))
     return {
       ok: true,
-      message: `Deleted ${idsToDelete.size} bale(s) from ${baleSeriesCode}.`,
+      message: `Deleted ${plan.count} ${plan.unit}${plan.count === 1 ? '' : 's'} (${plan.totalKg} kg) from ${plan.stockCode}.`,
     }
   }
 
-  function handleDeleteSilageStock(seriesCode, startSerial, endSerial) {
+  function handleDeleteBaledStock(baleSeriesCode) {
     if (!canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)) {
       return { ok: false, message: 'You do not have permission to delete stock.' }
     }
-    const idsToDelete = new Set(
-      silageRecords
-        .filter((record) => getSilageBagSeriesCode(record) === seriesCode)
-        .filter((record) => {
-          const serial = getSilageRecordSerial(record)
-          return serial >= startSerial && serial <= endSerial
-        })
-        .map((record) => record.id),
-    )
-    if (idsToDelete.size === 0) {
-      return {
-        ok: false,
-        message: `No silage bags found in ${seriesCode} for numbers ${startSerial} to ${endSerial}.`,
-      }
+    const plan = planStockLineDelete({
+      stockForm: 'Baled',
+      stockCode: baleSeriesCode,
+      silageRecords,
+      balingRecords,
+    })
+    if (!plan.ok) {
+      return plan
     }
-    setSilageRecords((prev) => prev.filter((record) => !idsToDelete.has(record.id)))
-    markEntitiesDeleted('silageRecords', Array.from(idsToDelete))
-    return {
-      ok: true,
-      message: `Deleted ${idsToDelete.size} silage bag(s) from ${seriesCode}.`,
+    return applyStockLineDeletePlan(plan)
+  }
+
+  function handleDeleteSilageStock(seriesCode) {
+    if (!canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)) {
+      return { ok: false, message: 'You do not have permission to delete stock.' }
     }
+    const plan = planStockLineDelete({
+      stockForm: 'Silage',
+      stockCode: seriesCode,
+      silageRecords,
+      balingRecords,
+    })
+    if (!plan.ok) {
+      return plan
+    }
+    return applyStockLineDeletePlan(plan)
   }
 
   function handleCreateInvoiceDocument(input) {
