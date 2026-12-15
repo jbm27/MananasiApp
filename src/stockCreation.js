@@ -209,6 +209,13 @@ export function applyStockCreations(stockMap, stockCreations = [], options = {})
         movements: 0,
       }
     }
+    // Create stock is an opening or correction, not a production record. A
+    // production overdraw of the same code (baling or issues past drying)
+    // must not swallow the created kilograms — otherwise the dashboard hides
+    // the row because on-hand is still <= 0.
+    if (stockMap[code].totalKg < 0) {
+      stockMap[code].totalKg = 0
+    }
     stockMap[code].totalKg += kg
     if (countMovements) {
       stockMap[code].movements = Number(stockMap[code].movements ?? 0) + 1

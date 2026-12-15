@@ -10048,7 +10048,8 @@ function StockPage({
         ))}
       </div>
       <p className="inline-hint">
-        Quantities are the fibre still on hand, from the whole history. Choosing a date range
+        Quantities are the fibre still on hand, from the whole history. Created stock still counts
+        when production already used more of that code than was dried. Choosing a date range
         filters the movement list only, so fibre received or weighed outside those dates stays in
         stock. Choose a batch to limit the table to that batch.
       </p>
