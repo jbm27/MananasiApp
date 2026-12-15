@@ -845,7 +845,7 @@ function getEmployeePermissionSummary(role) {
   if (role === 'brusher') return 'Brushing line operations and attendance tracking'
   if (role === 'reactor-supervisor') return 'Can record reactor runs, fibre masses, and water use'
   if (role === 'reactor-operator') return 'Reactor operations and attendance tracking'
-  if (role === 'carding-supervisor') return 'Can cut purified fibre and record carding shifts, cut fibre in, and carded fibre out'
+  if (role === 'carding-supervisor') return 'Can cut purified fibre and record carding shifts, discarded TOW, and carded fibre out'
   if (role === 'carding-attendant') return 'Carding line operations and attendance tracking'
   if (role === 'baling-supervisor') return 'Can convert BRS stock into coded bales'
   if (role === 'baler') return 'Bale compression and barcode label operations'
@@ -13785,7 +13785,7 @@ function App() {
       shiftId: nextShift.id,
       message: existing
         ? `Shift ${nextShift.shiftNumber} on ${nextShift.date} updated.`
-        : `Shift ${nextShift.shiftNumber} started. Record the fibre for this shift next.`,
+        : `Shift ${nextShift.shiftNumber} started. Record the output for this shift next.`,
     }
   }
 
@@ -13842,7 +13842,7 @@ function App() {
     if (!Number.isFinite(runtimeHours) || runtimeHours <= 0 || runtimeHours > 24) {
       return {
         ok: false,
-        message: 'Enter the shift runtime in hours, up to 24. Uptime is that time divided by 8 hours.',
+        message: 'Enter the shift runtime in hours, up to 24.',
       }
     }
     const runtime = Number(runtimeHours.toFixed(1))
