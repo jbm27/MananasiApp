@@ -157,10 +157,43 @@ export function normalizeStockCreation(input) {
   return { error: 'Choose loose fibre, baled fibre, carded bales, or silage.' }
 }
 
+const LOOSE_STOCK_CODE = /-(UBR|BRS|TOW|PPUR|PUR|CUT\d+)$/
+const BALED_STOCK_CODE = /-(UBR|BRS|TOW)-\d+$/
+const CARDED_STOCK_CODE = /-(CAR\d+)$/
+
+/**
+ * How created stock should sit on the dashboard. Movements already list every
+ * creation; the on-hand ledger used to require stockForm === 'Loose' exactly, so
+ * a missing or differently cased form showed in movements and not on the cards.
+ */
+export function classifyStockCreationForm(creation) {
+  const form = String(creation?.stockForm ?? '').trim().toLowerCase()
+  if (form === 'loose' || form === 'baled' || form === 'carded' || form === 'silage') {
+    return `${form.charAt(0).toUpperCase()}${form.slice(1)}`
+  }
+  const code = canonicalizeFibreStockCode(creation?.stockCode)
+  if (!code) {
+    return ''
+  }
+  if (code.split('-').some((part) => part === 'SLG' || part.startsWith('SLG'))) {
+    return 'Silage'
+  }
+  if (BALED_STOCK_CODE.test(code)) {
+    return 'Baled'
+  }
+  if (CARDED_STOCK_CODE.test(code) || (Array.isArray(creation?.bales) && creation.bales.length > 0)) {
+    return 'Carded'
+  }
+  if (LOOSE_STOCK_CODE.test(code)) {
+    return 'Loose'
+  }
+  return ''
+}
+
 export function applyStockCreations(stockMap, stockCreations = [], options = {}) {
   const countMovements = Boolean(options.countMovements)
   for (const creation of stockCreations ?? []) {
-    if (creation?.stockForm !== 'Loose') {
+    if (classifyStockCreationForm(creation) !== 'Loose') {
       continue
     }
     const code = canonicalizeFibreStockCode(creation.stockCode)
@@ -189,16 +222,17 @@ export function appendStockCreationMovements(movements, stockCreations = []) {
     if (!creation?.stockCode || kg <= 0) {
       continue
     }
+    const stockForm = classifyStockCreationForm(creation) || creation.stockForm
     const count = Number(creation.baleCount) || creation.bales?.length || 0
     const unit =
-      creation.stockForm === 'Silage' ? 'bag' : creation.stockForm === 'Loose' ? '' : 'bale'
+      stockForm === 'Silage' ? 'bag' : stockForm === 'Loose' ? '' : 'bale'
     const countLabel =
       count > 0 && unit ? `${count} ${unit}${count === 1 ? '' : 's'}` : `${kg} kg`
     movements.push({
       id: `STK-IN-${creation.id}`,
       date: creation.date,
       stockCode: canonicalizeFibreStockCode(creation.stockCode),
-      stockForm: creation.stockForm,
+      stockForm,
       direction: 'in',
       quantityKg: kg,
       source: 'Stock',
