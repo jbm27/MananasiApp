@@ -15,7 +15,13 @@ import {
   matchBaleLabelRange,
   planStockLineDelete,
 } from './stockLineDelete.js'
-import { nextBaleSerial } from './stockSerials.js'
+import {
+  defaultSerialRange,
+  heldBaleSerials,
+  nextBaleSerial,
+  serialInputIsPrefix,
+  snapToHeldSerial,
+} from './stockSerials.js'
 
 function ubr100Bale(serial, extra = {}) {
   return {
@@ -123,31 +129,62 @@ test('consecutive range 9–29 on the 100 kg line is 21 bales / 2100 kg with no 
   )
 })
 
-test('range 1–29 on 2026-027-UBR-100 explains serials 1–8 broken, not silent 21', () => {
-  const plan = planStockLineDelete({
+test('start/end default to first and last on-hand serials (9 and 78, not 8)', () => {
+  const held = heldBaleSerials(jamesUbr100Line(), '2026-027-UBR-100')
+  assert.equal(held[0], 9)
+  assert.equal(held[held.length - 1], 78)
+  assert.deepEqual(defaultSerialRange(held), { start: '9', end: '78' })
+  assert.equal(held.includes(8), false)
+  assert.equal(serialInputIsPrefix('8', held), false)
+  assert.equal(serialInputIsPrefix('1', held), true)
+  assert.equal(serialInputIsPrefix('9', held), true)
+  assert.equal(snapToHeldSerial(1, held, 'start'), '9')
+  assert.equal(snapToHeldSerial(8, held, 'start'), '9')
+  assert.equal(snapToHeldSerial(100, held, 'end'), '78')
+})
+
+test('start or end not on hand is rejected, including 1–8 on 2026-027-UBR-100', () => {
+  const startEight = planStockLineDelete({
     stockForm: 'Baled',
     stockCode: '2026-027-UBR-100',
     balingRecords: jamesUbr100Line(),
-    start: 1,
+    start: 8,
     end: 29,
   })
-  assert.equal(plan.ok, true)
-  assert.equal(plan.count, 21)
-  assert.equal(plan.totalKg, 2100)
-  assert.equal(plan.expectedCount, 29)
-  assert.deepEqual(
-    plan.missingSerials.map((item) => item.serial),
-    [1, 2, 3, 4, 5, 6, 7, 8],
+  assert.equal(startEight.ok, false)
+  assert.match(startEight.message, /Bale 8 is not on hand/)
+  assert.match(startEight.message, /broken for purification/)
+  assert.match(startEight.message, /On-hand numbers: 9 to 78/)
+
+  const startOne = matchBaleLabelRange(jamesUbr100Line(), '2026-027-UBR-100', 1, 29)
+  assert.equal(startOne.ok, false)
+  assert.match(startOne.message, /Bale 1 is not on hand/)
+
+  const gapped = jamesUbr100Line().map((record) =>
+    record.baleCode.endsWith('-15')
+      ? { ...record, purificationReceiptId: 'PREC-15' }
+      : record,
   )
-  const copy = describeStockDeleteConfirm(plan)
-  assert.match(copy, /would be 29 bales \(2900 kg\)/)
-  assert.match(copy, /21 bales \(2100 kg\) are still on hand/)
-  assert.match(copy, /numbers 9 to 29/)
-  assert.match(copy, /Numbers 1 to 8 are not on hand — they were broken for purification/)
-  assert.match(copy, /Permanently delete those 21 bales/)
-  const labels = matchBaleLabelRange(jamesUbr100Line(), '2026-027-UBR-100', 1, 29)
-  assert.equal(labels.records.length, 21)
-  assert.equal(labels.missingSerials.length, 8)
+  const mid = planStockLineDelete({
+    stockForm: 'Baled',
+    stockCode: '2026-027-UBR-100',
+    balingRecords: gapped,
+    start: 15,
+    end: 29,
+  })
+  assert.equal(mid.ok, false)
+  assert.match(mid.message, /Bale 15 is not on hand/)
+
+  const spanningGap = planStockLineDelete({
+    stockForm: 'Baled',
+    stockCode: '2026-027-UBR-100',
+    balingRecords: gapped,
+    start: 9,
+    end: 29,
+  })
+  assert.equal(spanningGap.ok, true)
+  assert.equal(spanningGap.count, 20)
+  assert.match(describeStockDeleteConfirm(spanningGap), /Number 15 is not on hand/)
 })
 
 test('empty range still deletes the whole on-hand line (70 / 7000), not broken serials', () => {

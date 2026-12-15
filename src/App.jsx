@@ -172,7 +172,17 @@ import {
   matchSilageLabelRange,
   planStockLineDelete,
 } from './stockLineDelete.js'
-import { nextBaleSerial, nextSilageSerial } from './stockSerials.js'
+import {
+  annotateBaleRecords,
+  annotateSilageRecords,
+  formatSerialRanges,
+  heldSerials,
+  nextBaleSerial,
+  nextSilageSerial,
+  resolveSerialRangeInput,
+  serialInputIsPrefix,
+  snapToHeldSerial,
+} from './stockSerials.js'
 
 import AppNav from './AppNav.jsx'
 import { labelForPath } from './appNavigation.js'
@@ -9892,8 +9902,60 @@ function StockPage({
     }))
   }
 
+  function heldSerialsForRow(row) {
+    if (row.stockForm === 'Baled') {
+      return heldSerials(annotateBaleRecords(balingRecords, row.stockCode))
+    }
+    if (row.stockForm === 'Silage') {
+      return heldSerials(annotateSilageRecords(silageRecords, row.stockCode))
+    }
+    return []
+  }
+
+  function rangeForStockRow(row) {
+    return resolveSerialRangeInput(baleLabelRanges[row.stockCode], heldSerialsForRow(row))
+  }
+
+  function handleSerialInputChange(stockCode, field, value, held) {
+    if (value === '') {
+      updateBaleLabelRange(stockCode, field, '')
+      setBaleLabelStatus('')
+      return
+    }
+    if (!serialInputIsPrefix(value, held)) {
+      const bound = field === 'start' ? held[0] : held[held.length - 1]
+      const label = field === 'start' ? 'Start' : 'End'
+      setBaleLabelStatus(
+        `${label} must be an on-hand number (${formatSerialRanges(held) || 'none'}).${
+          bound != null ? ` First available is ${held[0]}, last is ${held[held.length - 1]}.` : ''
+        }`,
+      )
+      return
+    }
+    updateBaleLabelRange(stockCode, field, value)
+    setBaleLabelStatus('')
+  }
+
+  function handleSerialInputBlur(stockCode, field, held) {
+    const stored = baleLabelRanges[stockCode]?.[field]
+    if (stored === undefined || stored === '') {
+      return
+    }
+    const snapped = snapToHeldSerial(stored, held, field)
+    if (snapped !== String(stored) && snapped !== String(Number(stored))) {
+      updateBaleLabelRange(stockCode, field, snapped)
+      const label = field === 'start' ? 'Start' : 'End'
+      setBaleLabelStatus(`${label} ${stored} is not on hand. Using ${snapped}.`)
+      return
+    }
+    if (snapped !== stored) {
+      updateBaleLabelRange(stockCode, field, snapped)
+    }
+  }
+
   function handlePrintBaleSeriesLabels(baleSeriesCode) {
-    const range = baleLabelRanges[baleSeriesCode] ?? {}
+    const held = heldSerials(annotateBaleRecords(balingRecords, baleSeriesCode))
+    const range = resolveSerialRangeInput(baleLabelRanges[baleSeriesCode], held)
     const result = matchBaleLabelRange(balingRecords, baleSeriesCode, range.start, range.end)
     if (!result.ok) {
       setBaleLabelStatus(result.message)
@@ -9908,7 +9970,8 @@ function StockPage({
   }
 
   function handlePrintSilageSeriesLabels(seriesCode) {
-    const range = baleLabelRanges[seriesCode] ?? {}
+    const held = heldSerials(annotateSilageRecords(silageRecords, seriesCode))
+    const range = resolveSerialRangeInput(baleLabelRanges[seriesCode], held)
     const result = matchSilageLabelRange(silageRecords, seriesCode, range.start, range.end)
     if (!result.ok) {
       setBaleLabelStatus(result.message)
@@ -9959,7 +10022,7 @@ function StockPage({
   }
 
   function openStockDeleteDialog(row) {
-    const range = baleLabelRanges[row.stockCode] ?? {}
+    const range = rangeForStockRow(row)
     const plan = planStockLineDelete({
       stockForm: row.stockForm,
       stockCode: row.stockCode,
@@ -10363,11 +10426,10 @@ function StockPage({
       </div>
 
       <p className="inline-hint">
-        For baled fibre or silage stock, enter the first and last bag or bale number to print labels
-        or delete that range (for example, 1 and 1 for a single bale). Those numbers are bag/bale
-        serials, not kilograms. If some serials in the range are already used or missing, the
-        confirm dialog names the gap instead of silently counting fewer units. Leave start and end
-        empty to delete the whole line still on hand.
+        Start and end are bag or bale numbers still on hand, not kilograms. They default to the
+        first and last serial in stock; numbers already used or broken cannot be entered. If a
+        chosen range still has a gap in the middle, the confirm dialog names it. Clear both fields
+        to delete the whole line still on hand.
       </p>
       <div className="table-wrap">
         <table>
@@ -10382,7 +10444,15 @@ function StockPage({
             </tr>
           </thead>
           <tbody>
-            {stockRows.map((row) => (
+            {stockRows.map((row) => {
+              const held = rowSupportsLabelPrinting(row) ? heldSerialsForRow(row) : []
+              const range = rowSupportsLabelPrinting(row)
+                ? resolveSerialRangeInput(baleLabelRanges[row.stockCode], held)
+                : { start: '', end: '' }
+              const listId = `on-hand-serials-${row.stockForm}-${row.stockCode}`
+              const minSerial = held[0]
+              const maxSerial = held[held.length - 1]
+              return (
               <tr key={`${row.stockForm}-${row.stockCode}`}>
                 <td>{row.stockCode}</td>
                 <td>{row.totalKg.toLocaleString()}</td>
@@ -10391,17 +10461,28 @@ function StockPage({
                 </td>
                 <td>
                   {rowSupportsLabelPrinting(row) ? (
-                    <input
-                      type="number"
-                      min="1"
-                      className="table-inline-input"
-                      value={baleLabelRanges[row.stockCode]?.start ?? ''}
-                      onChange={(event) =>
-                        updateBaleLabelRange(row.stockCode, 'start', event.target.value)
-                      }
-                      placeholder="1"
-                      aria-label={`Start bag or bale number for ${row.stockCode}`}
-                    />
+                    <>
+                      <input
+                        type="number"
+                        min={minSerial ?? 1}
+                        max={maxSerial ?? undefined}
+                        step="1"
+                        className="table-inline-input"
+                        list={listId}
+                        value={range.start}
+                        onChange={(event) =>
+                          handleSerialInputChange(row.stockCode, 'start', event.target.value, held)
+                        }
+                        onBlur={() => handleSerialInputBlur(row.stockCode, 'start', held)}
+                        placeholder={minSerial != null ? String(minSerial) : '1'}
+                        aria-label={`Start bag or bale number for ${row.stockCode}`}
+                      />
+                      <datalist id={listId}>
+                        {held.map((serial) => (
+                          <option key={serial} value={serial} />
+                        ))}
+                      </datalist>
+                    </>
                   ) : (
                     '—'
                   )}
@@ -10410,13 +10491,17 @@ function StockPage({
                   {rowSupportsLabelPrinting(row) ? (
                     <input
                       type="number"
-                      min="1"
+                      min={minSerial ?? 1}
+                      max={maxSerial ?? undefined}
+                      step="1"
                       className="table-inline-input"
-                      value={baleLabelRanges[row.stockCode]?.end ?? ''}
+                      list={listId}
+                      value={range.end}
                       onChange={(event) =>
-                        updateBaleLabelRange(row.stockCode, 'end', event.target.value)
+                        handleSerialInputChange(row.stockCode, 'end', event.target.value, held)
                       }
-                      placeholder={String(row.quantityLabel)}
+                      onBlur={() => handleSerialInputBlur(row.stockCode, 'end', held)}
+                      placeholder={maxSerial != null ? String(maxSerial) : ''}
                       aria-label={`End bag or bale number for ${row.stockCode}`}
                     />
                   ) : (
@@ -10442,7 +10527,8 @@ function StockPage({
                   ) : null}
                 </td>
               </tr>
-            ))}
+              )
+            })}
             {stockRows.length === 0 && (
               <tr>
                 <td colSpan="6">No stock generated for the current filter.</td>

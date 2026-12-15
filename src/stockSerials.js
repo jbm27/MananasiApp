@@ -139,6 +139,75 @@ export function annotateSilageRecords(silageRecords, seriesCode) {
     }))
 }
 
+export function heldSerials(annotated) {
+  return [...new Set((annotated ?? []).filter((item) => item.held).map((item) => item.serial))].sort(
+    (left, right) => left - right,
+  )
+}
+
+export function heldBaleSerials(balingRecords, seriesCode) {
+  return heldSerials(annotateBaleRecords(balingRecords, seriesCode))
+}
+
+export function heldSilageSerials(silageRecords, seriesCode) {
+  return heldSerials(annotateSilageRecords(silageRecords, seriesCode))
+}
+
+export function defaultSerialRange(held) {
+  if (!held?.length) {
+    return { start: '', end: '' }
+  }
+  return { start: String(held[0]), end: String(held[held.length - 1]) }
+}
+
+export function resolveSerialRangeInput(stored, held) {
+  const defaults = defaultSerialRange(held)
+  return {
+    start: stored?.start ?? defaults.start,
+    end: stored?.end ?? defaults.end,
+  }
+}
+
+export function serialInputIsPrefix(value, held) {
+  const raw = String(value ?? '')
+  if (raw.trim() === '') {
+    return true
+  }
+  return (held ?? []).some((serial) => String(serial).startsWith(raw))
+}
+
+export function snapToHeldSerial(value, held, role = 'start') {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return ''
+  }
+  const serial = Number(value)
+  if ((held ?? []).includes(serial)) {
+    return String(serial)
+  }
+  if (!held?.length) {
+    return ''
+  }
+  if (role === 'end') {
+    const previous = [...held].reverse().find((item) => item <= serial)
+    return String(previous ?? held[0])
+  }
+  const next = held.find((item) => item >= serial)
+  return String(next ?? held[held.length - 1])
+}
+
+export function reasonForSerial(annotated, serial) {
+  return (annotated ?? []).find((item) => item.serial === serial && !item.held)?.reason || 'not on hand'
+}
+
+export function describeUnheldEndpoint({ serial, unit, seriesCode, held, reason }) {
+  const broken =
+    reason === 'broken for purification' ? ' — it was broken for purification' : ''
+  const available = held?.length
+    ? ` On-hand numbers: ${formatSerialRanges(held)}.`
+    : ` No ${unit}s are on hand.`
+  return `${unit.charAt(0).toUpperCase()}${unit.slice(1)} ${serial} is not on hand in ${seriesCode}${broken}.${available}`
+}
+
 export function inspectHeldSerialRange(annotated, start, end) {
   const missing = []
   const heldInRange = annotated

@@ -7,9 +7,12 @@ import {
   annotateBaleRecords,
   annotateSilageRecords,
   describeMissingSerialNote,
+  describeUnheldEndpoint,
   effectiveBaleSerial,
   formatSerialRanges,
+  heldSerials,
   inspectHeldSerialRange,
+  reasonForSerial,
 } from './stockSerials.js'
 
 export { effectiveBaleSerial }
@@ -86,6 +89,31 @@ function matchAnnotatedRange({
   const range = parseStockSerialRange(start, end)
   if (!range.ok) {
     return { ok: false, message: invalidMessage }
+  }
+  const held = heldSerials(annotated)
+  if (!held.includes(range.start)) {
+    return {
+      ok: false,
+      message: describeUnheldEndpoint({
+        serial: range.start,
+        unit,
+        seriesCode,
+        held,
+        reason: reasonForSerial(annotated, range.start),
+      }),
+    }
+  }
+  if (!held.includes(range.end)) {
+    return {
+      ok: false,
+      message: describeUnheldEndpoint({
+        serial: range.end,
+        unit,
+        seriesCode,
+        held,
+        reason: reasonForSerial(annotated, range.end),
+      }),
+    }
   }
   const inspected = inspectHeldSerialRange(annotated, range.start, range.end)
   if (inspected.records.length === 0) {

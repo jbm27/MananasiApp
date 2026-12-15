@@ -40,10 +40,13 @@ function numberedBrsBales(count = 119) {
   }))
 }
 
-test('James SKUs: an unnumbered bag is bag 1, so labels 1–25 find it', () => {
-  const labels = matchSilageLabelRange(stuckLines, '2026-024-SLG35-050', 1, 25)
+test('James SKUs: an unnumbered bag is bag 1, so labels 1–1 find it', () => {
+  const labels = matchSilageLabelRange(stuckLines, '2026-024-SLG35-050', 1, 1)
   assert.equal(labels.ok, true)
   assert.equal(labels.records[0].id, 'odd-slg35')
+  const tooFar = matchSilageLabelRange(stuckLines, '2026-024-SLG35-050', 1, 25)
+  assert.equal(tooFar.ok, false)
+  assert.match(tooFar.message, /Bag 25 is not on hand/)
 })
 
 test('Empty range deletes the whole silage line even when bag serial is missing', () => {
@@ -178,8 +181,8 @@ test('Unnumbered bale is serial 1, so labels and delete 1–1 find it', () => {
 
   const missing = matchBaleLabelRange(balingRecords, '2026-024-BRS-100', 2, 2)
   assert.equal(missing.ok, false)
-  assert.match(missing.message, /numbers 1/)
-  assert.match(missing.message, /100 kg/)
+  assert.match(missing.message, /Bale 2 is not on hand/)
+  assert.match(missing.message, /On-hand numbers: 1/)
 
   const plan = planStockLineDelete({
     stockForm: 'Baled',
