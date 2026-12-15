@@ -16,6 +16,7 @@ import {
 } from './stockCreation.js'
 import { brushingOutputCodes, buildStockCode, canonicalizeFibreStockCode } from './stockCodes.js'
 import { effectiveBaleSerial } from './stockSerials.js'
+import { applyStockWriteOffs, appendStockWriteOffMovements } from './stockWriteOffs.js'
 
 function normalizeBatchNumber(batchNumber) {
   const [yearPart, fieldPart] = String(batchNumber ?? '').split('-')
@@ -172,6 +173,7 @@ export function computeLooseStockMap({
   purificationReceipts = [],
   cuttingRecords = [],
   stockCreations = [],
+  stockWriteOffs = [],
   countMovements = false,
 } = {}) {
   const stockMap = {}
@@ -234,6 +236,7 @@ export function computeLooseStockMap({
   applyPurificationReceipts(stockMap, purificationReceipts, { countMovements })
   applyCuttingStock(stockMap, cuttingRecords, { countMovements })
   applyFinishingStock(stockMap, purificationRuns, cardingShifts, { countMovements })
+  applyStockWriteOffs(stockMap, stockWriteOffs, { countMovements })
   applyStockCreations(stockMap, stockCreations, { countMovements })
 
   for (const issue of invoiceStockIssues ?? []) {
@@ -269,6 +272,7 @@ export function computeAbsoluteStockCatalog({
   purificationReceipts = [],
   cuttingRecords = [],
   stockCreations = [],
+  stockWriteOffs = [],
 }) {
   const stockMap = computeLooseStockMap({
     dryingRecords,
@@ -281,6 +285,7 @@ export function computeAbsoluteStockCatalog({
     purificationReceipts,
     cuttingRecords,
     stockCreations,
+    stockWriteOffs,
   })
 
   const looseStockRows = Object.values(stockMap)
@@ -711,6 +716,7 @@ export function buildStockMovements({
   purificationReceipts = [],
   cuttingRecords = [],
   stockCreations = [],
+  stockWriteOffs = [],
 } = {}) {
   const movements = []
   const groupedMovements = new Map()
@@ -824,6 +830,7 @@ export function buildStockMovements({
   appendCuttingMovements(movements, cuttingRecords)
   appendFinishingMovements(movements, purificationRuns, cardingShifts)
   appendStockCreationMovements(movements, stockCreations)
+  appendStockWriteOffMovements(movements, stockWriteOffs)
 
   const balingSeriesByGroup = balingRecords.reduce((map, item) => {
     if (item.stockCreationId) {

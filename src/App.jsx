@@ -183,6 +183,7 @@ import {
   serialInputIsPrefix,
   snapToHeldSerial,
 } from './stockSerials.js'
+import { writeOffsFromDeletedBales } from './stockWriteOffs.js'
 
 import AppNav from './AppNav.jsx'
 import { labelForPath } from './appNavigation.js'
@@ -9772,6 +9773,7 @@ function StockPage({
   cuttingRecords = [],
   cardingShifts = [],
   stockCreations = [],
+  stockWriteOffs = [],
   balingRecords,
   silageRecords,
   invoiceStockIssues,
@@ -9839,6 +9841,7 @@ function StockPage({
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockWriteOffs,
     }),
   )
   const totalAvailableKg = Number(stockRows.reduce((sum, row) => sum + row.totalKg, 0).toFixed(1))
@@ -9860,6 +9863,7 @@ function StockPage({
       cuttingRecords,
       cardingShifts,
       stockCreations,
+      stockWriteOffs,
     })
     return allMovements.filter((movement) => {
       if (showAbsoluteStock) {
@@ -9886,6 +9890,7 @@ function StockPage({
     cuttingRecords,
     cardingShifts,
     stockCreations,
+    stockWriteOffs,
     showAbsoluteStock,
     selectedBatchFilter,
     dateFrom,
@@ -11696,6 +11701,9 @@ function hydrateAppState(data, setters) {
   if (Array.isArray(hydratedData.stockCreations)) {
     setters.setStockCreations(hydratedData.stockCreations)
   }
+  if (Array.isArray(hydratedData.stockWriteOffs)) {
+    setters.setStockWriteOffs(hydratedData.stockWriteOffs)
+  }
   if (Array.isArray(hydratedData.cardingShifts)) {
     setters.setCardingShifts(hydratedData.cardingShifts)
   }
@@ -11833,6 +11841,7 @@ function App() {
   const [purificationReceipts, setPurificationReceipts] = useState([])
   const [cuttingRecords, setCuttingRecords] = useState([])
   const [stockCreations, setStockCreations] = useState([])
+  const [stockWriteOffs, setStockWriteOffs] = useState([])
   const [cardingShifts, setCardingShifts] = useState([])
   const [balingRecords, setBalingRecords] = useState([])
   const [balingAssignments, setBalingAssignments] = useState([])
@@ -11879,6 +11888,7 @@ function App() {
       setPurificationReceipts,
       setCuttingRecords,
       setStockCreations,
+      setStockWriteOffs,
       setCardingShifts,
       setBalingRecords,
       setBalingAssignments,
@@ -11936,6 +11946,7 @@ function App() {
         purificationReceipts,
         cuttingRecords,
         stockCreations,
+        stockWriteOffs,
         cardingShifts,
         balingRecords,
         balingAssignments,
@@ -11980,6 +11991,7 @@ function App() {
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockWriteOffs,
       cardingShifts,
       balingRecords,
       balingAssignments,
@@ -12111,12 +12123,13 @@ function App() {
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockWriteOffs,
     })
     return Object.values(stockMap)
       .map((item) => ({ ...item, totalKg: Number(item.totalKg.toFixed(1)) }))
       .filter((item) => item.totalKg > 0)
       .sort((a, b) => b.totalKg - a.totalKg)
-  }, [dryingRecords, brushingStockMovements, brushingDailyRecords, balingRecords, invoiceStockIssues, purificationRuns, purificationReceipts, cuttingRecords, stockCreations, cardingShifts])
+  }, [dryingRecords, brushingStockMovements, brushingDailyRecords, balingRecords, invoiceStockIssues, purificationRuns, purificationReceipts, cuttingRecords, stockCreations, stockWriteOffs, cardingShifts])
   const invoiceStockCatalog = useMemo(
     () =>
       computeAbsoluteStockCatalog({
@@ -12131,6 +12144,7 @@ function App() {
         purificationReceipts,
         cuttingRecords,
         stockCreations,
+        stockWriteOffs,
         cardingShifts,
       }),
     [
@@ -12144,6 +12158,7 @@ function App() {
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockWriteOffs,
       cardingShifts,
     ],
   )
@@ -13913,6 +13928,12 @@ function App() {
       setBalingRecords((prev) => prev.filter((record) => !removeIds.has(String(record.id))))
     }
     markEntitiesDeleted(plan.collectionKey, plan.recordIds)
+    if (plan.stockForm === 'Baled') {
+      const writeOffs = writeOffsFromDeletedBales(plan.records)
+      if (writeOffs.length > 0) {
+        setStockWriteOffs((prev) => [...writeOffs, ...prev])
+      }
+    }
     if (plan.stockCreationIds.length > 0) {
       const creationIds = new Set(plan.stockCreationIds.map(String))
       setStockCreations((prev) => prev.filter((item) => !creationIds.has(String(item.id))))
@@ -14120,6 +14141,7 @@ function App() {
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockWriteOffs,
       cardingShifts,
     })
     const stockValidationErrors = validateInvoiceStockLines(document.items, stockCatalog)
@@ -15084,6 +15106,7 @@ function App() {
                 cuttingRecords={cuttingRecords}
                 cardingShifts={cardingShifts}
                 stockCreations={stockCreations}
+                stockWriteOffs={stockWriteOffs}
                 balingRecords={balingRecords}
                 silageRecords={silageRecords}
                 invoiceStockIssues={invoiceStockIssues}

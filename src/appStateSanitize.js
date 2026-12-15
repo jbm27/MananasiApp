@@ -1,5 +1,6 @@
 import { migrateSilageRecords } from './silageCodes.js'
 import { migrateFibreStockCodes } from './stockCodes.js'
+import { backfillLegacyBaleWriteOffs } from './stockWriteOffs.js'
 
 const DEMO_CUSTOMER_ID = 'CUST-SEED-001'
 const DEMO_INVOICE_ID = 'INV-SEED-1087'
@@ -141,6 +142,10 @@ export function sanitizePersistedAppState(data, { forPersist = false } = {}) {
 
   return migrateFibreStockCodes({
     ...data,
+    stockWriteOffs: backfillLegacyBaleWriteOffs(
+      data.stockWriteOffs,
+      data.deletedEntityIds?.balingRecords,
+    ),
     records,
     haulageTrips,
     fuelEntries,
