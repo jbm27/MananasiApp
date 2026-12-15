@@ -105,8 +105,7 @@ export function migrateBalingRecords(records) {
     const series = record.baleSeriesCode
     let code = record.baleCode
     if (series && (!code || !code.startsWith(`${series}-`))) {
-      const serial = baleSerial(code) || 1
-      code = `${series}-${String(serial).padStart(2, '0')}`
+      code = `${series}-01`
     }
     if (code && used.has(code) && series) {
       let next = (maxSerial.get(series) ?? 0) + 1

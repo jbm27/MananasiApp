@@ -147,10 +147,17 @@ import {
   purificationStockDeltas,
 } from './fibreFinishing.js'
 import { mergeOpeningStockRecords } from './openingStockSeed.js'
-import { BALED_STOCK_GRADES, LOOSE_STOCK_GRADES, normalizeStockCreation } from './stockCreation.js'
+import {
+  BALED_STOCK_GRADES,
+  LOOSE_STOCK_GRADES,
+  buildCreatedBalingRecords,
+  buildCreatedSilageRecords,
+  normalizeStockCreation,
+} from './stockCreation.js'
 import {
   SILAGE_DRY_MATTER_OPTIONS,
   buildSilageBagCode,
+  buildSilageSeriesCode,
   getSilageBagSerialFromCode,
   getSilageBagSeriesCode,
   getSilageDryMatterFromBagCode,
@@ -159,11 +166,13 @@ import {
   normalizeSilageDryMatterPercent,
 } from './silageCodes.js'
 import {
+  describeLabelRangeStatus,
   describeStockDeleteConfirm,
   matchBaleLabelRange,
   matchSilageLabelRange,
   planStockLineDelete,
 } from './stockLineDelete.js'
+import { nextBaleSerial, nextSilageSerial } from './stockSerials.js'
 
 import AppNav from './AppNav.jsx'
 import { labelForPath } from './appNavigation.js'
@@ -8802,11 +8811,7 @@ function BalingPage({
     const selectedBalerIds = teamAssignment.balerIds
     const sourceBatchNumber = sourceStockCode.split('-').slice(0, 2).join('-')
     const seriesCode = buildBaleSeriesCode(sourceStockCode, weight)
-    const existingSerials = balingRecords
-      .filter((record) => canonicalizeFibreStockCode(record.baleSeriesCode) === seriesCode)
-      .map((record) => Number(record.baleCode.split('-').slice(-1)[0]))
-      .filter((value) => !Number.isNaN(value))
-    let nextSerial = existingSerials.length > 0 ? Math.max(...existingSerials) + 1 : 1
+    let nextSerial = nextBaleSerial(balingRecords, seriesCode)
     const nextRecords = Array.from({ length: count }, () => {
       const baleCode = buildBaleCode(sourceStockCode, weight, nextSerial)
       nextSerial += 1
@@ -9468,18 +9473,8 @@ function SilageProductionPage({
       setEntryStatus('Enter a valid date, batch number, bag mass, and bag count.')
       return
     }
-    const existingSerials = silageRecords
-      .filter(
-        (record) =>
-          normalizeBatchNumber(record.batchNumber) === normalizeBatchNumber(batchNumber) &&
-          Math.round(record.massKg) === Math.round(mass) &&
-          normalizeSilageDryMatterPercent(
-            record.dryMatterPercent ?? getSilageDryMatterFromBagCode(record.bagCode),
-          ) === dm,
-      )
-      .map((record) => getSilageRecordSerial(record))
-      .filter((value) => !Number.isNaN(value))
-    let nextSerial = existingSerials.length > 0 ? Math.max(...existingSerials) + 1 : 1
+    const seriesCode = buildSilageSeriesCode(normalizeBatchNumber(batchNumber), mass, dm)
+    let nextSerial = nextSilageSerial(silageRecords, seriesCode)
     const operatorIds = employees
       .filter(
         (employee) =>
@@ -9909,9 +9904,7 @@ function StockPage({
       result.records,
       `bale-labels-${baleSeriesCode}-${result.start}-${result.end}.pdf`,
     )
-    setBaleLabelStatus(
-      `Generated ${result.records.length} label(s) for ${baleSeriesCode} (bales ${result.start} to ${result.end}).`,
-    )
+    setBaleLabelStatus(describeLabelRangeStatus(result, baleSeriesCode, 'bale'))
   }
 
   function handlePrintSilageSeriesLabels(seriesCode) {
@@ -9927,6 +9920,7 @@ function StockPage({
       records: result.records,
       start: result.start,
       end: result.end,
+      missingSerials: result.missingSerials,
       baggingDate: new Date().toISOString().slice(0, 10),
     })
   }
@@ -9936,14 +9930,18 @@ function StockPage({
       setBaleLabelStatus('Enter the bagging date before printing silage labels.')
       return
     }
-    const { seriesCode, records, start, end, baggingDate } = silageLabelDialog
+    const { seriesCode, records, start, end, baggingDate, missingSerials } = silageLabelDialog
     printSilageLabelsPdf(
       records,
       `silage-labels-${seriesCode}-${start}-${end}.pdf`,
       baggingDate,
     )
     setBaleLabelStatus(
-      `Generated ${records.length} label(s) for ${seriesCode} (bags ${start} to ${end}).`,
+      describeLabelRangeStatus(
+        { ok: true, records, start, end, missingSerials },
+        seriesCode,
+        'bag',
+      ),
     )
     setSilageLabelDialog(null)
   }
@@ -10367,7 +10365,9 @@ function StockPage({
       <p className="inline-hint">
         For baled fibre or silage stock, enter the first and last bag or bale number to print labels
         or delete that range (for example, 1 and 1 for a single bale). Those numbers are bag/bale
-        serials, not kilograms. Leave start and end empty to delete the whole line still on hand.
+        serials, not kilograms. If some serials in the range are already used or missing, the
+        confirm dialog names the gap instead of silently counting fewer units. Leave start and end
+        empty to delete the whole line still on hand.
       </p>
       <div className="table-wrap">
         <table>
@@ -13442,66 +13442,11 @@ function App() {
       createdByName: currentUser?.name ?? '',
     }
     if (value.stockForm === 'Baled') {
-      const seriesCode = canonicalizeFibreStockCode(value.stockCode)
-      const existingSerials = balingRecords
-        .filter((record) => canonicalizeFibreStockCode(record.baleSeriesCode) === seriesCode)
-        .map((record) => getBaleSerialFromCode(record.baleCode))
-        .filter((serial) => serial > 0)
-      let nextSerial = existingSerials.length > 0 ? Math.max(...existingSerials) + 1 : 1
-      const records = Array.from({ length: value.baleCount }, (_, index) => {
-        const baleCode = buildBaleCode(value.sourceStockCode, value.baleWeightKg, nextSerial)
-        nextSerial += 1
-        return {
-          id: `${id}-BAL-${index + 1}`,
-          date: value.date,
-          batchNumber: value.batchNumber,
-          machine: '',
-          sourceStockCode: value.sourceStockCode,
-          baleWeightKg: value.baleWeightKg,
-          baleSeriesCode: seriesCode,
-          baleCode,
-          stockCreationId: id,
-          supervisorIds: [],
-          supervisorNames: [],
-          balerIds: [],
-          balerNames: [],
-        }
-      })
+      const records = buildCreatedBalingRecords(creation, balingRecords)
       setBalingRecords((prev) => [...records, ...prev])
     }
     if (value.stockForm === 'Silage') {
-      const existingSerials = silageRecords
-        .filter(
-          (record) =>
-            normalizeBatchNumber(record.batchNumber) === value.batchNumber &&
-            Math.round(Number(record.massKg)) === Math.round(value.massKg) &&
-            normalizeSilageDryMatterPercent(record.dryMatterPercent ?? 35) === value.dryMatterPercent,
-        )
-        .map((record) => getSilageRecordSerial(record))
-        .filter((serial) => serial > 0)
-      let nextSerial = existingSerials.length > 0 ? Math.max(...existingSerials) + 1 : 1
-      const records = Array.from({ length: value.baleCount }, (_, index) => {
-        const bagCode = buildSilageBagCode(
-          value.batchNumber,
-          value.massKg,
-          nextSerial,
-          value.dryMatterPercent,
-        )
-        nextSerial += 1
-        return {
-          id: `${id}-SLG-${index + 1}`,
-          date: value.date,
-          batchNumber: value.batchNumber,
-          massKg: value.massKg,
-          dryMatterPercent: value.dryMatterPercent,
-          bagCode,
-          stockCreationId: id,
-          supervisorId: '',
-          supervisorName: '',
-          operatorIds: [],
-          operatorNames: [],
-        }
-      })
+      const records = buildCreatedSilageRecords(creation, silageRecords)
       setSilageRecords((prev) => [...records, ...prev])
     }
     if (value.stockForm === 'Carded') {
