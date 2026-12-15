@@ -8,21 +8,21 @@ import {
   cardedBaleCode,
   cardedGrade,
   cardedStockRoot,
+  cardingCutIssuedKg,
   cardingProductionRate,
-  cardingUptimeRatio,
   cutGrade,
   cutStockCode,
   formatCardingProductionRate,
-  formatCardingUptime,
+  formatCardingRuntimeHours,
   formatDisplayDate,
-  formatEfficiencyRatio,
+  formatFibreLengthMm,
   formatProductionRate,
-  formatUptimeRatio,
   isCutLooseStockCode,
   isPurLooseStockCode,
   lengthFromCutStockCode,
   normalizeBatchNumber,
   parseFibreLength,
+  usesCardingTowRecording,
 } from './fibreFinishing.js'
 
 function staffingWarnings(attendantCount) {
@@ -104,7 +104,7 @@ export default function CardingPage({
   const [lineShiftId, setLineShiftId] = useState('')
   const [editingLineId, setEditingLineId] = useState('')
   const [sourceStockCode, setSourceStockCode] = useState('')
-  const [inputKg, setInputKg] = useState('')
+  const [towKg, setTowKg] = useState('')
   const [runtimeHours, setRuntimeHours] = useState('')
   const [runtimeShiftId, setRuntimeShiftId] = useState('')
   const [baleWeights, setBaleWeights] = useState([''])
@@ -182,13 +182,15 @@ export default function CardingPage({
       )
       .map((line) => ({ ...line, shift })),
   )
-  const totalInputKg = visibleLines.reduce((sum, line) => sum + (Number(line.inputKg) || 0), 0)
   const totalOutputKg = visibleLines.reduce((sum, line) => sum + (Number(line.outputKg) || 0), 0)
-  const overallEfficiency = totalInputKg > 0 ? totalOutputKg / totalInputKg : null
+  const totalTowKg = visibleLines.reduce(
+    (sum, line) => sum + (usesCardingTowRecording(line) ? Number(line.towKg) || 0 : 0),
+    0,
+  )
   const shiftsWithRuntime = filteredShifts.filter((shift) => Number(shift.runtimeHours) > 0)
-  const averageUptime =
+  const averageRuntimeHours =
     shiftsWithRuntime.length > 0
-      ? shiftsWithRuntime.reduce((sum, shift) => sum + cardingUptimeRatio(shift.runtimeHours), 0) /
+      ? shiftsWithRuntime.reduce((sum, shift) => sum + Number(shift.runtimeHours), 0) /
         shiftsWithRuntime.length
       : null
   const shiftOutputKg = (shift) =>
@@ -241,7 +243,7 @@ export default function CardingPage({
     outputSourceStockCode,
     {
       code: editingLine?.sourceStockCode ?? '',
-      kg: Number(editingLine?.inputKg) || 0,
+      kg: cardingCutIssuedKg(editingLine),
     },
     (code) => isCutLooseStockCode(code) && lengthFromCutStockCode(code) === parseFibreLength(cutLengthOnShift),
   )
@@ -344,7 +346,7 @@ export default function CardingPage({
   function resetLineForm() {
     setEditingLineId('')
     setSourceStockCode('')
-    setInputKg('')
+    setTowKg('')
     setBaleWeights([''])
   }
 
@@ -378,7 +380,7 @@ export default function CardingPage({
     setLineShiftId(shift.id)
     setEditingLineId(line.id)
     setSourceStockCode(line.sourceStockCode ?? '')
-    setInputKg(line.inputKg > 0 ? String(line.inputKg) : '')
+    setTowKg(usesCardingTowRecording(line) ? String(line.towKg ?? 0) : '')
     setRuntimeShiftId(shift.id)
     setRuntimeHours(shift.runtimeHours > 0 ? String(shift.runtimeHours) : '')
     setBaleWeights(
@@ -491,7 +493,7 @@ export default function CardingPage({
       shiftId: activeLineShiftId,
       lineId: editingLineId,
       sourceStockCode: activeShift?.sourceStockCode || sourceStockCode,
-      inputKg,
+      towKg,
       baleWeights,
       runtimeHours: runtimeValue,
     })
@@ -519,7 +521,9 @@ export default function CardingPage({
       return
     }
     const confirmed = window.confirm(
-      `Remove ${line.inputKg} kg from ${line.sourceStockCode} on shift ${shift.shiftNumber}? Stock will be reversed.`,
+      `Remove ${line.outputKg} kg carded fibre${
+        usesCardingTowRecording(line) ? ` and ${line.towKg} kg TOW` : ''
+      } from ${line.sourceStockCode} on shift ${shift.shiftNumber}? Stock will be reversed.`,
     )
     if (!confirmed) {
       return
@@ -573,8 +577,9 @@ export default function CardingPage({
         2026-024-CUT40. A carding shift uses one of those cut stocks, and that stock sets the
         length, so 2026-024-CUT40 is carded as 2026-024-CAR40. Each bound bale is weighed and
         coded, for example 2026-024-CAR40-86 for an 86 kg bale. Stock lists those bales together
-        as 2026-024-CAR40.
-        Efficiency is carded kg divided by the cut fibre that went in.
+        as 2026-024-CAR40. Empty the TOW bags at the end of the shift and weigh the discarded
+        fibre. Runtime is the hours the line ran; production rate is carded kilograms per
+        runtime hour.
       </p>
 
       <div className="form-grid">
@@ -622,12 +627,16 @@ export default function CardingPage({
           <p>{Number(totalOutputKg.toFixed(1)).toLocaleString()} kg</p>
         </article>
         <article className="card">
-          <h3>Efficiency</h3>
-          <p>{formatEfficiencyRatio(overallEfficiency)}</p>
+          <h3>TOW</h3>
+          <p>{Number(totalTowKg.toFixed(1)).toLocaleString()} kg</p>
         </article>
         <article className="card">
-          <h3>Uptime</h3>
-          <p>{formatUptimeRatio(averageUptime)}</p>
+          <h3>Runtime</h3>
+          <p>
+            {averageRuntimeHours == null
+              ? '—'
+              : `${Number(averageRuntimeHours.toFixed(1)).toLocaleString()} hr`}
+          </p>
         </article>
         <article className="card">
           <h3>Production rate</h3>
@@ -635,8 +644,8 @@ export default function CardingPage({
         </article>
       </div>
       <p className="inline-hint">
-        Uptime is runtime divided by 8 hours. Production rate is carded kilograms per runtime hour.
-        Both averages use the shifts in this view that have a runtime.
+        Runtime and production rate averages use the shifts in this view that have a runtime.
+        Production rate is carded kilograms per runtime hour.
       </p>
 
       <CollapsibleSection
@@ -905,13 +914,14 @@ export default function CardingPage({
             />
           </label>
           <label>
-            Cut fibre in (kg)
+            TOW discarded (kg)
             <input
               type="number"
               min="0"
               step="0.1"
-              value={inputKg}
-              onChange={(event) => setInputKg(event.target.value)}
+              value={towKg}
+              onChange={(event) => setTowKg(event.target.value)}
+              required
             />
           </label>
           <label className="full-width">
@@ -938,20 +948,19 @@ export default function CardingPage({
             </button>
           </label>
           <p className="inline-hint">
+            Empty the TOW bags and weigh the discarded fibre. Do not estimate cut fibre left in
+            the machines.
             {previewRoot
-              ? `These bales will be listed together as ${previewRoot}${
+              ? ` These bales will be listed together as ${previewRoot}${
                   previewOutputKg > 0 ? ` (${previewOutputKg.toLocaleString()} kg)` : ''
                 }.`
               : activeShift
-                ? `Choose ${cutGrade(activeShift.fibreLength) || 'CUT'} stock to see the bale codes.`
-                : 'Choose a shift and cut-fibre stock to see the bale codes.'}
+                ? ` Choose ${cutGrade(activeShift.fibreLength) || 'CUT'} stock to see the bale codes.`
+                : ' Choose a shift and cut-fibre stock to see the bale codes.'}
             {previewBales.length > 0 ? ` Labels: ${previewBales.join(', ')}.` : ''}
-            {inputKg && previewOutputKg > 0
-              ? ` Efficiency ${formatEfficiencyRatio(efficiencyPreview(inputKg, previewOutputKg))}.`
-              : ''}
             {Number(runtimeValue) > 0
-              ? ` Uptime ${formatCardingUptime(runtimeValue)}. Production rate ${formatCardingProductionRate(otherShiftOutputKg + previewOutputKg, runtimeValue)}.`
-              : ' Uptime is the runtime divided by 8 hours. Production rate is carded kg per runtime hour.'}
+              ? ` Runtime ${formatCardingRuntimeHours(runtimeValue)} hr. Production rate ${formatCardingProductionRate(otherShiftOutputKg + previewOutputKg, runtimeValue)}.`
+              : ' Production rate is carded kg per runtime hour.'}
           </p>
           <div className="record-edit-actions">
             <button type="submit">{editingLineId ? 'Save Output' : 'Add Output'}</button>
@@ -986,106 +995,119 @@ export default function CardingPage({
         ) : null}
         {status ? <div className="placeholder">{status}</div> : null}
         {listedShifts.length === 0 ? <p>No carding shifts in this view.</p> : null}
-        {listedShifts.map((shift) => {
-          const lines =
-            selectedBatchFilter === 'all'
-              ? shift.lines ?? []
-              : (shift.lines ?? []).filter(
-                  (line) => normalizeBatchNumber(line.batchNumber) === selectedBatchFilter,
-                )
-          const shiftIn = lines.reduce((sum, line) => sum + (Number(line.inputKg) || 0), 0)
-          const shiftOut = lines.reduce((sum, line) => sum + (Number(line.outputKg) || 0), 0)
-          return (
-            <div key={shift.id}>
-              <h3>
-                {formatDisplayDate(shift.date)} · shift {shift.shiftNumber} ·{' '}
-                {shift.sourceStockCode || cardedGrade(shift.fibreLength)}
-                {shiftNeedsOutput(shift) ? ' · waiting for output' : ''}
-              </h3>
-              <p className="inline-hint">
-                {shift.supervisorName || 'No supervisor'}
-                {shift.attendantNames?.length ? ` · ${shift.attendantNames.join(', ')}` : ''}
-                {shiftIn > 0
-                  ? ` · efficiency ${formatEfficiencyRatio(shiftOut / shiftIn)}`
-                  : ''}
-              </p>
-              {canManage ? (
-                <div className="record-edit-actions">
-                  <button type="button" onClick={() => startEditingShift(shift)}>
-                    Edit shift
-                  </button>
-                  <button type="button" className="secondary-button" onClick={() => handleDeleteShift(shift)}>
-                    Delete shift
-                  </button>
-                </div>
-              ) : null}
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>CUT In</th>
-                      <th>In (kg)</th>
-                      <th>CAR Out</th>
-                      <th>Out (kg)</th>
-                      <th>Efficiency</th>
-                      <th>Uptime efficiency</th>
-                      <th>Production rate</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lines.map((line) => (
-                      <tr key={line.id}>
-                        <td>{line.sourceStockCode}</td>
-                        <td>{line.inputKg}</td>
-                        <td>
-                          {line.outputStockCode}
-                          {line.bales?.length ? (
-                            <div className="inline-hint">
-                              {line.bales.map((bale) => bale.baleCode).join(', ')}
-                            </div>
-                          ) : null}
-                        </td>
-                        <td>{line.outputKg}</td>
-                        <td>{formatEfficiencyRatio(line.efficiency)}</td>
-                        <td>{formatCardingUptime(shift.runtimeHours)}</td>
-                        <td>{formatCardingProductionRate(line.outputKg, shift.runtimeHours)}</td>
+        {listedShifts.length > 0 ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Shift number</th>
+                  <th>Batch</th>
+                  <th>Fibre length</th>
+                  <th>Out (kg)</th>
+                  <th>TOW (kg)</th>
+                  <th>Runtime (hr)</th>
+                  <th>Production rate</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {listedShifts.flatMap((shift) => {
+                  const lines =
+                    selectedBatchFilter === 'all'
+                      ? shift.lines ?? []
+                      : (shift.lines ?? []).filter(
+                          (line) => normalizeBatchNumber(line.batchNumber) === selectedBatchFilter,
+                        )
+                  if (lines.length === 0) {
+                    const batch =
+                      normalizeBatchNumber(batchFromTraceableStockCode(shift.sourceStockCode)) ||
+                      '—'
+                    return [
+                      <tr key={shift.id}>
+                        <td>{formatDisplayDate(shift.date)}</td>
+                        <td>{shift.shiftNumber}</td>
+                        <td>{batch}</td>
+                        <td>{formatFibreLengthMm(shift.fibreLength)}</td>
+                        <td>—</td>
+                        <td>—</td>
+                        <td>{formatCardingRuntimeHours(shift.runtimeHours)}</td>
+                        <td>—</td>
                         <td>
                           <div className="record-edit-actions">
-                            {line.bales?.length ? (
-                              <button type="button" onClick={() => handlePrintBales(line.bales)}>
-                                Print labels
-                              </button>
-                            ) : null}
                             {canManage ? (
                               <>
-                                <button type="button" onClick={() => startEditingLine(shift, line)}>
-                                  Edit
+                                <button type="button" onClick={() => startEditingShift(shift)}>
+                                  Edit shift
                                 </button>
                                 <button
                                   type="button"
                                   className="secondary-button"
-                                  onClick={() => handleDeleteLine(shift, line)}
+                                  onClick={() => handleDeleteShift(shift)}
                                 >
-                                  Delete
+                                  Delete shift
                                 </button>
                               </>
                             ) : null}
                           </div>
                         </td>
-                      </tr>
-                    ))}
-                    {lines.length === 0 ? (
-                      <tr>
-                        <td colSpan="8">No output recorded on this shift yet.</td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )
-        })}
+                      </tr>,
+                    ]
+                  }
+                  return lines.map((line, index) => (
+                    <tr key={line.id}>
+                      <td>{formatDisplayDate(shift.date)}</td>
+                      <td>{shift.shiftNumber}</td>
+                      <td>{normalizeBatchNumber(line.batchNumber) || '—'}</td>
+                      <td>{formatFibreLengthMm(shift.fibreLength)}</td>
+                      <td>{line.outputKg}</td>
+                      <td>{usesCardingTowRecording(line) ? line.towKg : '—'}</td>
+                      <td>{formatCardingRuntimeHours(shift.runtimeHours)}</td>
+                      <td>{formatCardingProductionRate(line.outputKg, shift.runtimeHours)}</td>
+                      <td>
+                        <div className="record-edit-actions">
+                          {line.bales?.length ? (
+                            <button type="button" onClick={() => handlePrintBales(line.bales)}>
+                              Print labels
+                            </button>
+                          ) : null}
+                          {canManage ? (
+                            <>
+                              <button type="button" onClick={() => startEditingLine(shift, line)}>
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                onClick={() => handleDeleteLine(shift, line)}
+                              >
+                                Delete
+                              </button>
+                              {index === 0 ? (
+                                <>
+                                  <button type="button" onClick={() => startEditingShift(shift)}>
+                                    Edit shift
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="secondary-button"
+                                    onClick={() => handleDeleteShift(shift)}
+                                  >
+                                    Delete shift
+                                  </button>
+                                </>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </CollapsibleSection>
 
       <CollapsibleSection
@@ -1213,13 +1235,4 @@ export default function CardingPage({
       ) : null}
     </section>
   )
-}
-
-function efficiencyPreview(inputKg, outputKg) {
-  const input = Number(inputKg)
-  const output = Number(outputKg)
-  if (!(input > 0) || !Number.isFinite(output) || output < 0) {
-    return null
-  }
-  return output / input
 }

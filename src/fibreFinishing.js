@@ -108,6 +108,46 @@ export function formatProductionRate(kgPerHour) {
   return `${Number(Number(kgPerHour).toFixed(1)).toLocaleString()} kg/h`
 }
 
+export function formatCardingRuntimeHours(runtimeHours) {
+  const hours = Number(runtimeHours)
+  if (!(hours > 0)) {
+    return '—'
+  }
+  return Number(hours.toFixed(1)).toLocaleString()
+}
+
+export function formatFibreLengthMm(fibreLength) {
+  const length = parseFibreLength(fibreLength)
+  if (length == null) {
+    return '—'
+  }
+  return `${length}mm`
+}
+
+/** Carding discarded fibre is recorded as TOW once the bags are emptied and weighed. */
+export function usesCardingTowRecording(line) {
+  return line != null && Object.prototype.hasOwnProperty.call(line, 'towKg')
+}
+
+/** CUT stock issued for a carding line: out + TOW once TOW is recorded, else legacy fibre-in. */
+export function cardingCutIssuedKg(line) {
+  if (!line) {
+    return 0
+  }
+  if (usesCardingTowRecording(line)) {
+    return roundKg((Number(line.outputKg) || 0) + (Number(line.towKg) || 0))
+  }
+  return Number(line.inputKg) || 0
+}
+
+export function cardingTowStockCode(batchNumber) {
+  const batch = normalizeBatchNumber(batchNumber)
+  if (!batch || !/^\d{4}-\d{3}$/.test(batch)) {
+    return ''
+  }
+  return buildStockCode(batch, 'TOW')
+}
+
 export function isUbrLooseStockCode(stockCode) {
   return /-UBR$/.test(String(stockCode ?? '').trim())
 }
@@ -618,10 +658,16 @@ export function cuttingStockDeltas(record, direction) {
 }
 
 export function normalizeCardingLine(input, fibreLength) {
-  const inputKg = readOptionalKg(input?.inputKg)
   const sourceStockCode = String(input?.sourceStockCode ?? '').trim()
-  if (!Number.isFinite(inputKg) || inputKg <= 0) {
-    return { error: 'Enter the cut fibre mass that entered the carding line.' }
+  if (input?.towKg === '' || input?.towKg == null) {
+    return {
+      error:
+        'Enter the discarded TOW fibre mass after emptying the bags (use 0 if the bags were empty).',
+    }
+  }
+  const towKg = readOptionalKg(input?.towKg)
+  if (!Number.isFinite(towKg) || towKg < 0) {
+    return { error: 'TOW fibre mass must be zero or a positive number.' }
   }
   const length = parseFibreLength(fibreLength)
   if (length == null) {
@@ -637,18 +683,19 @@ export function normalizeCardingLine(input, fibreLength) {
   if (parsedBales.error) {
     return { error: parsedBales.error }
   }
-  const roundedInput = roundKg(inputKg)
+  const roundedTow = roundKg(towKg)
   return {
     error: '',
     value: {
       sourceStockCode: canonicalizeFibreStockCode(sourceStockCode),
       batchNumber,
       machine: machineFromTraceableStockCode(sourceStockCode),
-      inputKg: roundedInput,
+      towKg: roundedTow,
+      inputKg: 0,
       outputKg: parsedBales.outputKg,
       outputStockCode: cardedStockRoot(batchNumber, length),
       bales: parsedBales.bales,
-      efficiency: efficiencyRatio(roundedInput, parsedBales.outputKg),
+      efficiency: null,
     },
   }
 }
@@ -709,10 +756,15 @@ export function cardingLineStockDeltas(line, fibreLength, direction) {
   }
   const sign = direction
   const deltas = []
-  const inputKg = Number(line.inputKg) || 0
+  const issuedKg = cardingCutIssuedKg(line)
   const outputKg = Number(line.outputKg) || 0
-  if (line.sourceStockCode && inputKg > 0) {
-    deltas.push({ code: canonicalizeFibreStockCode(line.sourceStockCode), delta: -sign * inputKg })
+  const towKg = usesCardingTowRecording(line) ? Number(line.towKg) || 0 : 0
+  if (line.sourceStockCode && issuedKg > 0) {
+    deltas.push({ code: canonicalizeFibreStockCode(line.sourceStockCode), delta: -sign * issuedKg })
+  }
+  const towCode = cardingTowStockCode(line.batchNumber)
+  if (towCode && towKg > 0) {
+    deltas.push({ code: towCode, delta: sign * roundKg(towKg) })
   }
   if (!lineHasCardedBales(line)) {
     const outputCode =
@@ -949,10 +1001,15 @@ export function applyFinishingStock(stockMap, purificationRuns = [], cardingShif
 
   for (const shift of cardingShifts ?? []) {
     for (const line of shift.lines ?? []) {
-      const inputKg = Number(line.inputKg) || 0
+      const issuedKg = cardingCutIssuedKg(line)
       const outputKg = Number(line.outputKg) || 0
-      if (inputKg > 0 && line.sourceStockCode) {
-        touch(canonicalizeFibreStockCode(line.sourceStockCode), line.batchNumber, -inputKg)
+      const towKg = usesCardingTowRecording(line) ? Number(line.towKg) || 0 : 0
+      if (issuedKg > 0 && line.sourceStockCode) {
+        touch(canonicalizeFibreStockCode(line.sourceStockCode), line.batchNumber, -issuedKg)
+      }
+      const towCode = cardingTowStockCode(line.batchNumber)
+      if (towCode && towKg > 0) {
+        touch(towCode, line.batchNumber, towKg)
       }
       if (!lineHasCardedBales(line)) {
         const outputCode =
@@ -1002,18 +1059,35 @@ export function appendFinishingMovements(movements, purificationRuns = [], cardi
 
   for (const shift of cardingShifts ?? []) {
     for (const line of shift.lines ?? []) {
-      const inputKg = Number(line.inputKg) || 0
+      const issuedKg = cardingCutIssuedKg(line)
       const outputKg = Number(line.outputKg) || 0
-      if (line.sourceStockCode && inputKg > 0) {
+      const towKg = usesCardingTowRecording(line) ? Number(line.towKg) || 0 : 0
+      if (line.sourceStockCode && issuedKg > 0) {
         movements.push({
           id: `CSH-OUT-${line.id}`,
           date: shift.date,
           stockCode: canonicalizeFibreStockCode(line.sourceStockCode),
           stockForm: 'Loose',
           direction: 'out',
-          quantityKg: inputKg,
+          quantityKg: issuedKg,
           source: 'Carding',
-          detail: `Issued to carding · shift ${shift.shiftNumber}`,
+          detail: usesCardingTowRecording(line)
+            ? `Issued to carding (out + TOW) · shift ${shift.shiftNumber}`
+            : `Issued to carding · shift ${shift.shiftNumber}`,
+          reference: '',
+        })
+      }
+      const towCode = cardingTowStockCode(line.batchNumber)
+      if (towCode && towKg > 0) {
+        movements.push({
+          id: `CSH-TOW-${line.id}`,
+          date: shift.date,
+          stockCode: towCode,
+          stockForm: 'Loose',
+          direction: 'in',
+          quantityKg: roundKg(towKg),
+          source: 'Carding',
+          detail: `Discarded TOW · shift ${shift.shiftNumber}`,
           reference: '',
         })
       }
