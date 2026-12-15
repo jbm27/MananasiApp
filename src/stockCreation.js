@@ -7,8 +7,9 @@ import {
   parseFibreLength,
   roundKg,
 } from './fibreFinishing.js'
-import { buildSilageSeriesCode } from './silageCodes.js'
-import { buildBaleSeriesCode, buildStockCode, canonicalizeFibreStockCode, normalizeBatchNumber } from './stockCodes.js'
+import { buildSilageBagCode, buildSilageSeriesCode } from './silageCodes.js'
+import { buildBaleCode, buildBaleSeriesCode, buildStockCode, canonicalizeFibreStockCode, normalizeBatchNumber } from './stockCodes.js'
+import { nextBaleSerial, nextSilageSerial } from './stockSerials.js'
 
 export const LOOSE_STOCK_GRADES = ['UBR', 'BRS', 'TOW', 'PPUR', 'PUR', 'CUT']
 export const BALED_STOCK_GRADES = ['UBR', 'BRS', 'TOW']
@@ -250,4 +251,55 @@ export function appendStockCreationMovements(movements, stockCreations = []) {
     })
   }
   return movements
+}
+
+export function buildCreatedBalingRecords(creation, balingRecords = []) {
+  const seriesCode = canonicalizeFibreStockCode(creation.stockCode)
+  let serial = nextBaleSerial(balingRecords, seriesCode)
+  return Array.from({ length: creation.baleCount }, (_, index) => {
+    const baleCode = buildBaleCode(creation.sourceStockCode, creation.baleWeightKg, serial)
+    serial += 1
+    return {
+      id: `${creation.id}-BAL-${index + 1}`,
+      date: creation.date,
+      batchNumber: creation.batchNumber,
+      machine: '',
+      sourceStockCode: creation.sourceStockCode,
+      baleWeightKg: creation.baleWeightKg,
+      baleSeriesCode: seriesCode,
+      baleCode,
+      stockCreationId: creation.id,
+      supervisorIds: [],
+      supervisorNames: [],
+      balerIds: [],
+      balerNames: [],
+    }
+  })
+}
+
+export function buildCreatedSilageRecords(creation, silageRecords = []) {
+  const seriesCode = creation.stockCode
+  let serial = nextSilageSerial(silageRecords, seriesCode)
+  return Array.from({ length: creation.baleCount }, (_, index) => {
+    const bagCode = buildSilageBagCode(
+      creation.batchNumber,
+      creation.massKg,
+      serial,
+      creation.dryMatterPercent,
+    )
+    serial += 1
+    return {
+      id: `${creation.id}-SLG-${index + 1}`,
+      date: creation.date,
+      batchNumber: creation.batchNumber,
+      massKg: creation.massKg,
+      dryMatterPercent: creation.dryMatterPercent,
+      bagCode,
+      stockCreationId: creation.id,
+      supervisorId: '',
+      supervisorName: '',
+      operatorIds: [],
+      operatorNames: [],
+    }
+  })
 }

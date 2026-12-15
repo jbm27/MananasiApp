@@ -1,29 +1,21 @@
 /** Plan stock deletes. Start/end are bag or bale serials, not kilograms. */
 
 import { isBaleHeldInStock } from './fibreFinishing.js'
-import {
-  effectiveSilageSerial,
-  getSilageBagSeriesCode,
-} from './silageCodes.js'
+import { getSilageBagSeriesCode } from './silageCodes.js'
 import { canonicalizeFibreStockCode } from './stockCodes.js'
+import {
+  annotateBaleRecords,
+  annotateSilageRecords,
+  describeMissingSerialNote,
+  describeUnheldEndpoint,
+  effectiveBaleSerial,
+  formatSerialRanges,
+  heldSerials,
+  inspectHeldSerialRange,
+  reasonForSerial,
+} from './stockSerials.js'
 
-function baleSerialFromCode(baleCode) {
-  const serial = Number(String(baleCode ?? '').split('-').slice(-1)[0])
-  return Number.isNaN(serial) ? 0 : serial
-}
-
-export function effectiveBaleSerial(record) {
-  const code = String(record?.baleCode ?? '')
-  const series = canonicalizeFibreStockCode(record?.baleSeriesCode ?? '')
-  if (series && (!code || code === series || !code.startsWith(`${series}-`))) {
-    return 1
-  }
-  const serial = Number(baleSerialFromCode(code))
-  if (!Number.isFinite(serial) || serial <= 0) {
-    return 1
-  }
-  return serial
-}
+export { effectiveBaleSerial }
 
 export function collectSilageSeriesRecords(silageRecords, seriesCode) {
   return (silageRecords ?? []).filter((record) => getSilageBagSeriesCode(record) === seriesCode)
@@ -61,12 +53,7 @@ function totalKgOf(records, field) {
 }
 
 function serialSpan(serials) {
-  if (serials.length === 0) {
-    return ''
-  }
-  const min = Math.min(...serials)
-  const max = Math.max(...serials)
-  return min === max ? String(min) : `${min} to ${max}`
+  return formatSerialRanges(serials)
 }
 
 export function describeMissingUnitRange({
@@ -76,85 +63,110 @@ export function describeMissingUnitRange({
   start,
   end,
   totalKg,
+  missing = [],
 }) {
   const count = records.length
   const kg = Number(totalKg ?? 0)
+  const gapNote = describeMissingSerialNote(missing)
   if (count === 0) {
-    return `No ${unit}s found in ${seriesCode} for numbers ${start} to ${end}.`
+    const empty = `No ${unit}s found in ${seriesCode} for numbers ${start} to ${end}.`
+    return gapNote ? `${empty} ${gapNote}` : empty
   }
   const usedKgAsEnd = Number(end) === Math.round(kg) && count !== Number(end)
   const kgHint = usedKgAsEnd ? ` ${kg} is kilograms, not ${unit} numbers.` : ''
-  return `No ${unit}s found in ${seriesCode} for numbers ${start} to ${end}. ${seriesCode} has ${count} ${unit}${count === 1 ? '' : 's'} (numbers ${serialSpan(records.map((record) => record.serial))}, ${kg} kg).${kgHint}`
+  return `No ${unit}s found in ${seriesCode} for numbers ${start} to ${end}. ${seriesCode} has ${count} ${unit}${count === 1 ? '' : 's'} (numbers ${serialSpan(records.map((record) => record.serial))}, ${kg} kg).${kgHint}${gapNote ? ` ${gapNote}` : ''}`
+}
+
+function matchAnnotatedRange({
+  annotated,
+  seriesCode,
+  unit,
+  start,
+  end,
+  kgField,
+  invalidMessage,
+}) {
+  const range = parseStockSerialRange(start, end)
+  if (!range.ok) {
+    return { ok: false, message: invalidMessage }
+  }
+  const held = heldSerials(annotated)
+  if (!held.includes(range.start)) {
+    return {
+      ok: false,
+      message: describeUnheldEndpoint({
+        serial: range.start,
+        unit,
+        seriesCode,
+        held,
+        reason: reasonForSerial(annotated, range.start),
+      }),
+    }
+  }
+  if (!held.includes(range.end)) {
+    return {
+      ok: false,
+      message: describeUnheldEndpoint({
+        serial: range.end,
+        unit,
+        seriesCode,
+        held,
+        reason: reasonForSerial(annotated, range.end),
+      }),
+    }
+  }
+  const inspected = inspectHeldSerialRange(annotated, range.start, range.end)
+  if (inspected.records.length === 0) {
+    return {
+      ok: false,
+      message: describeMissingUnitRange({
+        seriesCode,
+        unit,
+        records: annotated,
+        start: range.start,
+        end: range.end,
+        totalKg: totalKgOf(
+          annotated.map((item) => item.record),
+          kgField,
+        ),
+        missing: inspected.missing,
+      }),
+      missingSerials: inspected.missing,
+    }
+  }
+  return {
+    ok: true,
+    records: inspected.records,
+    start: range.start,
+    end: range.end,
+    onHandSerials: inspected.onHandSerials,
+    missingSerials: inspected.missing,
+    expectedCount: inspected.expectedCount,
+  }
 }
 
 export function matchSilageLabelRange(silageRecords, seriesCode, start, end) {
-  const range = parseStockSerialRange(start, end)
-  if (!range.ok) {
-    return {
-      ok: false,
-      message: 'Enter a valid start and end bag number (start must be less than or equal to end).',
-    }
-  }
-  const seriesRecords = collectSilageSeriesRecords(silageRecords, seriesCode).map((record) => ({
-    record,
-    serial: effectiveSilageSerial(record),
-  }))
-  const matched = seriesRecords
-    .filter((item) => item.serial >= range.start && item.serial <= range.end)
-    .sort((left, right) => left.serial - right.serial)
-    .map((item) => item.record)
-  if (matched.length === 0) {
-    return {
-      ok: false,
-      message: describeMissingUnitRange({
-        seriesCode,
-        unit: 'bag',
-        records: seriesRecords,
-        start: range.start,
-        end: range.end,
-        totalKg: totalKgOf(
-          seriesRecords.map((item) => item.record),
-          'massKg',
-        ),
-      }),
-    }
-  }
-  return { ok: true, records: matched, start: range.start, end: range.end }
+  return matchAnnotatedRange({
+    annotated: annotateSilageRecords(silageRecords, seriesCode),
+    seriesCode,
+    unit: 'bag',
+    start,
+    end,
+    kgField: 'massKg',
+    invalidMessage: 'Enter a valid start and end bag number (start must be less than or equal to end).',
+  })
 }
 
 export function matchBaleLabelRange(balingRecords, seriesCode, start, end) {
-  const range = parseStockSerialRange(start, end)
-  if (!range.ok) {
-    return {
-      ok: false,
-      message: 'Enter a valid start and end bale number (start must be less than or equal to end).',
-    }
-  }
-  const seriesRecords = collectHeldBaleSeriesRecords(balingRecords, seriesCode).map((record) => ({
-    record,
-    serial: effectiveBaleSerial(record),
-  }))
-  const matched = seriesRecords
-    .filter((item) => item.serial >= range.start && item.serial <= range.end)
-    .sort((left, right) => left.serial - right.serial)
-    .map((item) => item.record)
-  if (matched.length === 0) {
-    return {
-      ok: false,
-      message: describeMissingUnitRange({
-        seriesCode,
-        unit: 'bale',
-        records: seriesRecords,
-        start: range.start,
-        end: range.end,
-        totalKg: totalKgOf(
-          seriesRecords.map((item) => item.record),
-          'baleWeightKg',
-        ),
-      }),
-    }
-  }
-  return { ok: true, records: matched, start: range.start, end: range.end }
+  return matchAnnotatedRange({
+    annotated: annotateBaleRecords(balingRecords, seriesCode),
+    seriesCode,
+    unit: 'bale',
+    start,
+    end,
+    kgField: 'baleWeightKg',
+    invalidMessage: 'Enter a valid start and end bale number (start must be less than or equal to end).',
+  })
 }
 
 function unusedStockCreationIds(recordsToRemove, remainingRecords) {
@@ -175,10 +187,18 @@ export function describeStockDeleteConfirm(plan) {
     return ''
   }
   const units = unitWord(plan.unit, plan.count)
-  if (plan.mode === 'range') {
+  if (plan.mode !== 'range') {
+    return `Permanently delete this stock line? ${plan.count} ${units}, ${plan.totalKg} kg of ${plan.stockCode} still on hand will be removed.`
+  }
+  if (!plan.missingSerials?.length) {
     return `Permanently delete ${plan.count} ${units} (${plan.totalKg} kg) from ${plan.stockCode} (numbers ${plan.start} to ${plan.end})?`
   }
-  return `Permanently delete this stock line? ${plan.count} ${units}, ${plan.totalKg} kg of ${plan.stockCode} still on hand will be removed.`
+  const expected = plan.expectedCount ?? plan.end - plan.start + 1
+  const expectedUnits = unitWord(plan.unit, expected)
+  const expectedKg = Number(((plan.unitKg || 0) * expected).toFixed(1))
+  const onHand = formatSerialRanges(plan.onHandSerials)
+  const gapNote = describeMissingSerialNote(plan.missingSerials)
+  return `Numbers ${plan.start} to ${plan.end} would be ${expected} ${expectedUnits} (${expectedKg} kg) if every serial were on hand. ${plan.count} ${units} (${plan.totalKg} kg) are still on hand in ${plan.stockCode} (numbers ${onHand}). ${gapNote} Permanently delete those ${plan.count} ${units}?`
 }
 
 function formConfig(stockForm) {
@@ -207,11 +227,12 @@ function formConfig(stockForm) {
   return null
 }
 
-function buildDeletePlan({ config, stockCode, records, allRecords, mode, start, end }) {
+function buildDeletePlan({ config, stockCode, records, allRecords, mode, start, end, match }) {
   const removeIds = new Set(
     records.map((record) => String(record.id)).filter((id) => id && id !== 'undefined'),
   )
   const remaining = allRecords.filter((record) => !removeIds.has(String(record.id)))
+  const totalKg = totalKgOf(records, config.kgField)
   return {
     ok: true,
     stockForm: config.stockForm,
@@ -224,8 +245,12 @@ function buildDeletePlan({ config, stockCode, records, allRecords, mode, start, 
     collectionKey: config.collectionKey,
     stockCreationIds: unusedStockCreationIds(records, remaining),
     count: records.length,
-    totalKg: totalKgOf(records, config.kgField),
+    totalKg,
+    unitKg: records.length ? Number((totalKg / records.length).toFixed(1)) : 0,
     unit: config.unit,
+    onHandSerials: match?.onHandSerials,
+    missingSerials: match?.missingSerials ?? [],
+    expectedCount: match?.expectedCount,
   }
 }
 
@@ -261,6 +286,7 @@ export function planStockLineDelete({
       mode: 'range',
       start: matched.start,
       end: matched.end,
+      match: matched,
     })
   }
 
@@ -275,4 +301,17 @@ export function planStockLineDelete({
     allRecords,
     mode: 'line',
   })
+}
+
+export function describeLabelRangeStatus(result, seriesCode, unit) {
+  if (!result?.ok) {
+    return result?.message ?? ''
+  }
+  const noun = unit === 'bag' ? 'bags' : 'bales'
+  let text = `Generated ${result.records.length} label(s) for ${seriesCode} (${noun} ${result.start} to ${result.end}).`
+  const gapNote = describeMissingSerialNote(result.missingSerials)
+  if (gapNote) {
+    text = `${text} ${gapNote}`
+  }
+  return text
 }

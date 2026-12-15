@@ -15,6 +15,7 @@ import {
   classifyStockCreationForm,
 } from './stockCreation.js'
 import { brushingOutputCodes, buildStockCode, canonicalizeFibreStockCode } from './stockCodes.js'
+import { effectiveBaleSerial } from './stockSerials.js'
 
 function normalizeBatchNumber(batchNumber) {
   const [yearPart, fieldPart] = String(batchNumber ?? '').split('-')
@@ -525,7 +526,7 @@ function consumeBaledStock(balingRecords, baleSeriesCode, quantityKg) {
         canonicalizeFibreStockCode(record.baleSeriesCode) ===
           canonicalizeFibreStockCode(baleSeriesCode),
     )
-    .sort((a, b) => getBaleSerialFromCode(a.baleCode) - getBaleSerialFromCode(b.baleCode))
+    .sort((a, b) => effectiveBaleSerial(a) - effectiveBaleSerial(b))
   let remaining = quantityKg
   const idsToRemove = new Set()
   const removedRecords = []
