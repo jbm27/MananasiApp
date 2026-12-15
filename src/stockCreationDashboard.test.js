@@ -85,6 +85,49 @@ describe('created stock on the dashboard', () => {
     assert.equal(createdMovements([base])[0].stockForm, 'Loose')
   })
 
+  it('still shows created loose UBR when production already overdrew that code', () => {
+    const creation = created({
+      date: '2026-12-15',
+      batchNumber: '2026-027',
+      stockForm: 'Loose',
+      grade: 'UBR',
+      quantityKg: 35.3,
+    })
+    const overdrawn = {
+      dryingRecords: [{ batchNumber: '2026-027', totalDriedKg: 100 }],
+      balingRecords: [
+        {
+          id: 'BAL-1',
+          batchNumber: '2026-027',
+          sourceStockCode: '2026-027-UBR',
+          baleWeightKg: 400,
+        },
+      ],
+      stockCreations: [creation],
+    }
+    const catalog = computeAbsoluteStockCatalog({
+      dryingRecords: [],
+      brushingStockMovements: [],
+      brushingDailyRecords: [],
+      balingRecords: [],
+      silageRecords: [],
+      invoiceStockIssues: [],
+      purificationRuns: [],
+      cardingShifts: [],
+      purificationReceipts: [],
+      cuttingRecords: [],
+      ...overdrawn,
+    })
+    const row = catalog.find((item) => item.stockCode === '2026-027-UBR')
+    assert.equal(row?.totalKg, 35.3)
+    assert.equal(dashboardFrom(overdrawn).ubrLoose, 35.3)
+    const movements = createdMovements([creation], {
+      dryingRecords: overdrawn.dryingRecords,
+      balingRecords: overdrawn.balingRecords,
+    })
+    assert.equal(movements[0].quantityKg, 35.3)
+  })
+
   it('adds other loose grades to the matching dashboard cards', () => {
     const grades = [
       ['BRS', 'brsLoose'],
