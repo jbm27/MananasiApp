@@ -1,4 +1,4 @@
-import { migrateSilageRecord } from './silageCodes.js'
+import { migrateSilageRecords } from './silageCodes.js'
 import { migrateFibreStockCodes } from './stockCodes.js'
 
 const DEMO_CUSTOMER_ID = 'CUST-SEED-001'
@@ -108,9 +108,7 @@ export function sanitizePersistedAppState(data, { forPersist = false } = {}) {
     ? data.balingRecords.filter((record) => !hasSeedMarker(record.id))
     : data.balingRecords
   const silageRecords = Array.isArray(data.silageRecords)
-    ? data.silageRecords
-        .filter((record) => !hasSeedMarker(record.id))
-        .map(migrateSilageRecord)
+    ? migrateSilageRecords(data.silageRecords.filter((record) => !hasSeedMarker(record.id)))
     : data.silageRecords
   const invoiceDocuments = Array.isArray(data.invoiceDocuments)
     ? data.invoiceDocuments
