@@ -521,6 +521,21 @@ export function summarizeCardedDashboard(rows) {
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
 }
 
+/** Reactor input still awaiting dried output. Cleared by the full inputKg once weighed. */
+export function purificationRunNeedsDriedOutput(run) {
+  return Boolean(run) && !(Number(run.outputKg) > 0)
+}
+
+export function summarizeFibreSentForDrying(purificationRuns = []) {
+  const totalKg = (purificationRuns ?? []).reduce((sum, run) => {
+    if (!purificationRunNeedsDriedOutput(run)) {
+      return sum
+    }
+    return sum + (Number(run.inputKg) || 0)
+  }, 0)
+  return Number(totalKg.toFixed(1))
+}
+
 export function nextPurificationRunNumber(runs, date, shiftNumber) {
   const shift = Number(shiftNumber)
   let max = 0
