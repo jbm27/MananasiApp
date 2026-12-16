@@ -191,6 +191,42 @@ export function classifyStockCreationForm(creation) {
   return ''
 }
 
+/** On-hand kg for a loose code from options or catalog rows (0 if missing/empty). */
+export function looseOnHandKg(rows, stockCode) {
+  const code = canonicalizeFibreStockCode(stockCode)
+  if (!code) {
+    return 0
+  }
+  const row = (rows ?? []).find((item) => canonicalizeFibreStockCode(item?.stockCode) === code)
+  const kg = Number(row?.totalKg)
+  return Number.isFinite(kg) && kg > 0 ? Number(kg.toFixed(1)) : 0
+}
+
+/**
+ * Projected loose on-hand after a create. Matches applyStockCreations: production
+ * overdraw is floored at 0 before the created kilograms are added.
+ */
+export function projectLooseOnHandAfterCreate(currentKg, quantityKg) {
+  const current = Number(currentKg)
+  const qty = Number(quantityKg)
+  if (!Number.isFinite(qty) || qty <= 0) {
+    return Number.isFinite(current) && current > 0 ? Number(current.toFixed(1)) : 0
+  }
+  const floored = Number.isFinite(current) && current > 0 ? current : 0
+  return Number((floored + qty).toFixed(1))
+}
+
+export function describeLooseStockCreateEffect(stockCode, beforeKg, quantityKg) {
+  const code = canonicalizeFibreStockCode(stockCode)
+  const qty = Number(quantityKg)
+  if (!code || !Number.isFinite(qty) || qty <= 0) {
+    return ''
+  }
+  const before = Number.isFinite(Number(beforeKg)) && Number(beforeKg) > 0 ? Number(Number(beforeKg).toFixed(1)) : 0
+  const after = projectLooseOnHandAfterCreate(before, qty)
+  return `On hand for ${code}: ${before.toLocaleString()} → ${after.toLocaleString()} kg. If the stock page shows less than ${after.toLocaleString()} kg afterward, check movements for carding or other outs on the same code.`
+}
+
 export function applyStockCreations(stockMap, stockCreations = [], options = {}) {
   const countMovements = Boolean(options.countMovements)
   for (const creation of stockCreations ?? []) {
