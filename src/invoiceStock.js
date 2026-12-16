@@ -14,6 +14,7 @@ import {
   appendStockCreationMovements,
   classifyStockCreationForm,
 } from './stockCreation.js'
+import { applyStockDeletions, appendStockDeletionMovements } from './stockDeletions.js'
 import { brushingOutputCodes, buildStockCode, canonicalizeFibreStockCode } from './stockCodes.js'
 import { effectiveBaleSerial } from './stockSerials.js'
 
@@ -172,6 +173,7 @@ export function computeLooseStockMap({
   purificationReceipts = [],
   cuttingRecords = [],
   stockCreations = [],
+  stockDeletions = [],
   countMovements = false,
 } = {}) {
   const stockMap = {}
@@ -235,6 +237,7 @@ export function computeLooseStockMap({
   applyCuttingStock(stockMap, cuttingRecords, { countMovements })
   applyFinishingStock(stockMap, purificationRuns, cardingShifts, { countMovements })
   applyStockCreations(stockMap, stockCreations, { countMovements })
+  applyStockDeletions(stockMap, stockDeletions, { countMovements })
 
   for (const issue of invoiceStockIssues ?? []) {
     if (issue?.stockForm === 'Carded') {
@@ -269,6 +272,7 @@ export function computeAbsoluteStockCatalog({
   purificationReceipts = [],
   cuttingRecords = [],
   stockCreations = [],
+  stockDeletions = [],
 }) {
   const stockMap = computeLooseStockMap({
     dryingRecords,
@@ -281,6 +285,7 @@ export function computeAbsoluteStockCatalog({
     purificationReceipts,
     cuttingRecords,
     stockCreations,
+    stockDeletions,
   })
 
   const looseStockRows = Object.values(stockMap)
@@ -711,6 +716,7 @@ export function buildStockMovements({
   purificationReceipts = [],
   cuttingRecords = [],
   stockCreations = [],
+  stockDeletions = [],
 } = {}) {
   const movements = []
   const groupedMovements = new Map()
@@ -824,6 +830,7 @@ export function buildStockMovements({
   appendCuttingMovements(movements, cuttingRecords)
   appendFinishingMovements(movements, purificationRuns, cardingShifts)
   appendStockCreationMovements(movements, stockCreations)
+  appendStockDeletionMovements(movements, stockDeletions)
 
   const balingSeriesByGroup = balingRecords.reduce((map, item) => {
     if (item.stockCreationId) {

@@ -131,6 +131,7 @@ import {
   describeStockShortfall,
   summarizeCardedDashboard,
   summarizeCutDashboard,
+  summarizeFibreSentForDrying,
   findCardingShiftConflict,
   findPurificationRunConflict,
   isBaleHeldInStock,
@@ -157,6 +158,10 @@ import {
   normalizeStockCreation,
   projectLooseOnHandAfterCreate,
 } from './stockCreation.js'
+import {
+  isLooseFibreStockCode,
+  normalizeLooseStockDeletion,
+} from './stockDeletions.js'
 import {
   SILAGE_DRY_MATTER_OPTIONS,
   buildSilageBagCode,
@@ -1295,9 +1300,10 @@ function buildDecorticationAssignmentsFromRecords(decorticationRecords) {
   return Object.values(assignmentMap)
 }
 
-function HomePage({ employees, records, clockedInIds }) {
+function HomePage({ employees, records, clockedInIds, purificationRuns = [] }) {
   const totalKgInView = records.reduce((sum, record) => sum + record.kg, 0)
   const totalPayoutInView = records.reduce((sum, record) => sum + record.wageKes, 0)
+  const fibreSentForDryingKg = summarizeFibreSentForDrying(purificationRuns)
 
   return (
     <section className="panel">
@@ -1323,7 +1329,15 @@ function HomePage({ employees, records, clockedInIds }) {
           <h3>Estimated Payout (Last 30 days)</h3>
           <p>KES {totalPayoutInView.toLocaleString()}</p>
         </article>
+        <article className="card">
+          <h3>Sent for drying</h3>
+          <p>{fibreSentForDryingKg.toLocaleString()} kg</p>
+        </article>
       </div>
+      <p className="inline-hint">
+        Sent for drying is reactor input still waiting for a dried weight. Recording that weight
+        removes the full run input from this total, not the dried output kilograms.
+      </p>
       <div className="card-grid">
         {activityModules.map((activity) => (
           <article key={activity.id} className="card">
@@ -9775,12 +9789,15 @@ function StockPage({
   cuttingRecords = [],
   cardingShifts = [],
   stockCreations = [],
+  stockDeletions = [],
   balingRecords,
   silageRecords,
   invoiceStockIssues,
   invoiceDocuments,
   onDeleteBaledStock,
   onDeleteSilageStock,
+  onDeleteLooseStock,
+  onUndoStockDeletion,
   onApplyStockLineDelete,
   onCreateStock,
   onDeleteStockCreation,
@@ -9796,6 +9813,7 @@ function StockPage({
   const [baleLabelStatus, setBaleLabelStatus] = useState('')
   const [silageLabelDialog, setSilageLabelDialog] = useState(null)
   const [stockDeleteDialog, setStockDeleteDialog] = useState(null)
+  const [looseDeleteDialog, setLooseDeleteDialog] = useState(null)
   const [showStockMovements, setShowStockMovements] = useState(false)
   const [showCreateStock, setShowCreateStock] = useState(false)
   const [createStockForm, setCreateStockForm] = useState({
@@ -9842,12 +9860,14 @@ function StockPage({
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockDeletions,
     }),
   )
   const totalAvailableKg = Number(stockRows.reduce((sum, row) => sum + row.totalKg, 0).toFixed(1))
   const stockSummary = summarizeStockDashboard(stockRows)
   const cutSummary = summarizeCutDashboard(stockRows)
   const cardedSummary = summarizeCardedDashboard(stockRows)
+  const fibreSentForDryingKg = summarizeFibreSentForDrying(purificationRuns)
 
   const stockMovements = useMemo(() => {
     const allMovements = buildStockMovements({
@@ -9863,6 +9883,7 @@ function StockPage({
       cuttingRecords,
       cardingShifts,
       stockCreations,
+      stockDeletions,
     })
     return allMovements.filter((movement) => {
       if (showAbsoluteStock) {
@@ -9889,6 +9910,7 @@ function StockPage({
     cuttingRecords,
     cardingShifts,
     stockCreations,
+    stockDeletions,
     showAbsoluteStock,
     selectedBatchFilter,
     dateFrom,
@@ -10024,7 +10046,41 @@ function StockPage({
     handlePrintBaleSeriesLabels(row.stockCode)
   }
 
+  function openLooseStockDeleteDialog(row) {
+    if (row.stockForm !== 'Loose' || !isLooseFibreStockCode(row.stockCode)) {
+      setBaleLabelStatus('Only loose fibre stock lines can be deleted by weight.')
+      return
+    }
+    setLooseDeleteDialog({
+      stockCode: row.stockCode,
+      onHandKg: Number(row.totalKg) || 0,
+      quantityKg: String(Number(row.totalKg) || ''),
+      date: dateTo,
+      note: '',
+    })
+  }
+
+  function confirmLooseStockDelete() {
+    if (!looseDeleteDialog) {
+      return
+    }
+    const result = onDeleteLooseStock?.({
+      stockCode: looseDeleteDialog.stockCode,
+      quantityKg: looseDeleteDialog.quantityKg,
+      date: looseDeleteDialog.date,
+      note: looseDeleteDialog.note,
+    })
+    setBaleLabelStatus(result?.message ?? '')
+    if (result?.ok) {
+      setLooseDeleteDialog(null)
+    }
+  }
+
   function openStockDeleteDialog(row) {
+    if (row.stockForm === 'Loose') {
+      openLooseStockDeleteDialog(row)
+      return
+    }
     const range = rangeForStockRow(row)
     const plan = planStockLineDelete({
       stockForm: row.stockForm,
@@ -10124,6 +10180,28 @@ function StockPage({
   const visibleCreations = [...filteredStockCreations].sort((a, b) =>
     a.date === b.date ? b.id.localeCompare(a.id) : b.date.localeCompare(a.date),
   )
+  const stockDeletionList = stockDeletions ?? []
+  const filteredStockDeletions = showAbsoluteStock
+    ? stockDeletionList
+    : selectedBatchFilter === 'all'
+      ? stockDeletionList.filter((item) => item.date >= dateFrom && item.date <= dateTo)
+      : stockDeletionList.filter(
+          (item) => normalizeBatchNumber(item.batchNumber) === selectedBatchFilter,
+        )
+  const visibleDeletions = [...filteredStockDeletions].sort((a, b) =>
+    a.date === b.date ? b.id.localeCompare(a.id) : b.date.localeCompare(a.date),
+  )
+
+  function handleRestoreDeletedStock(deletion) {
+    const confirmed = window.confirm(
+      `Restore ${deletion.quantityKg} kg of deleted stock ${deletion.stockCode}?`,
+    )
+    if (!confirmed) {
+      return
+    }
+    const result = onUndoStockDeletion?.(deletion.id)
+    setCreateStockStatus(result?.message ?? '')
+  }
 
   return (
     <section className="panel">
@@ -10149,12 +10227,18 @@ function StockPage({
             <p>{item.totalKg.toLocaleString()} kg</p>
           </article>
         ))}
+        <article className="card">
+          <h3>Sent for drying</h3>
+          <p>{fibreSentForDryingKg.toLocaleString()} kg</p>
+        </article>
       </div>
       <p className="inline-hint">
         Quantities are the fibre still on hand, from the whole history. Created stock still counts
         when production already used more of that code than was dried. Choosing a date range
         filters the movement list only, so fibre received or weighed outside those dates stays in
-        stock. Choose a batch to limit the table to that batch.
+        stock. Choose a batch to limit the table to that batch. Sent for drying is reactor input
+        from runs that still need a dried weight; when that weight is recorded, the full input from
+        the run leaves this total (not the dried output kilograms).
       </p>
       <p>
         Loose stock codes (for example 2026-024-BRS) show fibre not yet baled. Fibre from every
@@ -10207,13 +10291,15 @@ function StockPage({
         </label>
       </div>
 
-      {canCreateStockRecords ? (
+      {canCreateStockRecords || canDeleteStockRecords ? (
         <CollapsibleSection
           sectionId="create"
-          title="Create stock"
+          title={canCreateStockRecords ? 'Create stock' : 'Deleted loose fibre'}
           isOpen={showCreateStock}
           onToggle={() => setShowCreateStock((open) => !open)}
         >
+          {canCreateStockRecords ? (
+            <>
           <p className="inline-hint">
             Adds stock directly. It is not a production record. Use it for an opening balance or a
             correction. Cut fibre must be <strong>Loose fibre</strong> with grade CUT and the length
@@ -10431,6 +10517,53 @@ function StockPage({
               </tbody>
             </table>
           </div>
+            </>
+          ) : null}
+          {canDeleteStockRecords ? (
+            <>
+          <h3>Deleted loose fibre</h3>
+          <p className="inline-hint">
+            Write-offs from the stock table. Restoring a row puts those kilograms back on hand.
+          </p>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Stock code</th>
+                  <th>kg</th>
+                  <th>Note</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleDeletions.map((deletion) => (
+                  <tr key={deletion.id}>
+                    <td>{formatDisplayDate(deletion.date)}</td>
+                    <td>{deletion.stockCode}</td>
+                    <td>{deletion.quantityKg}</td>
+                    <td>{deletion.note || '—'}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => handleRestoreDeletedStock(deletion)}
+                      >
+                        Restore
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {visibleDeletions.length === 0 ? (
+                  <tr>
+                    <td colSpan="5">No loose fibre has been deleted in this view.</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+            </>
+          ) : null}
         </CollapsibleSection>
       ) : null}
 
@@ -10545,6 +10678,14 @@ function StockPage({
                         </button>
                       ) : null}
                     </>
+                  ) : row.stockForm === 'Loose' && canDeleteStockRecords ? (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => openLooseStockDeleteDialog(row)}
+                    >
+                      Delete stock
+                    </button>
                   ) : null}
                 </td>
               </tr>
@@ -10578,8 +10719,9 @@ function StockPage({
         onToggle={() => setShowStockMovements((open) => !open)}
       >
         <p className="inline-hint">
-          Additions and removals across drying, brushing, baling, silage, sales, and stock created
-          on this page. Sales cite the invoice number that took stock away.
+          Additions and removals across drying, brushing, baling, silage, sales, stock created on
+          this page, and loose fibre deleted from this page. Sales cite the invoice number that took
+          stock away.
         </p>
         <div className="table-wrap">
           <table>
@@ -10679,6 +10821,78 @@ function StockPage({
                 Cancel
               </button>
               <button type="button" className="secondary-button" onClick={confirmStockDelete}>
+                Delete stock
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {looseDeleteDialog ? (
+        <div
+          className="dialog-backdrop"
+          role="presentation"
+          onClick={() => setLooseDeleteDialog(null)}
+        >
+          <div
+            className="dialog-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="loose-stock-delete-dialog-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="loose-stock-delete-dialog-title">Delete loose fibre</h3>
+            <p>
+              Remove kilograms from <strong>{looseDeleteDialog.stockCode}</strong>. On hand:{' '}
+              {Number(looseDeleteDialog.onHandKg).toLocaleString()} kg.
+            </p>
+            <div className="form-grid">
+              <label>
+                Date
+                <input
+                  type="date"
+                  value={looseDeleteDialog.date}
+                  onChange={(event) =>
+                    setLooseDeleteDialog((prev) => ({ ...prev, date: event.target.value }))
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Kilograms to delete
+                <input
+                  type="number"
+                  min="0.1"
+                  step="0.1"
+                  max={looseDeleteDialog.onHandKg}
+                  value={looseDeleteDialog.quantityKg}
+                  onChange={(event) =>
+                    setLooseDeleteDialog((prev) => ({ ...prev, quantityKg: event.target.value }))
+                  }
+                  required
+                />
+              </label>
+              <label className="full-width">
+                Note
+                <input
+                  value={looseDeleteDialog.note}
+                  onChange={(event) =>
+                    setLooseDeleteDialog((prev) => ({ ...prev, note: event.target.value }))
+                  }
+                  placeholder="Optional reason"
+                />
+              </label>
+            </div>
+            <p className="inline-hint">
+              This writes off loose fibre on hand. Prefer reversing the production record when that
+              is what went wrong. Deletions appear in stock movements and can be restored from the
+              deleted-stock list under Create stock.
+            </p>
+            <div className="dialog-actions">
+              <button type="button" onClick={() => setLooseDeleteDialog(null)}>
+                Cancel
+              </button>
+              <button type="button" className="secondary-button" onClick={confirmLooseStockDelete}>
                 Delete stock
               </button>
             </div>
@@ -11717,6 +11931,9 @@ function hydrateAppState(data, setters) {
   if (Array.isArray(hydratedData.stockCreations)) {
     setters.setStockCreations(hydratedData.stockCreations)
   }
+  if (Array.isArray(hydratedData.stockDeletions)) {
+    setters.setStockDeletions(hydratedData.stockDeletions)
+  }
   if (Array.isArray(hydratedData.cardingShifts)) {
     setters.setCardingShifts(hydratedData.cardingShifts)
   }
@@ -11854,6 +12071,7 @@ function App() {
   const [purificationReceipts, setPurificationReceipts] = useState([])
   const [cuttingRecords, setCuttingRecords] = useState([])
   const [stockCreations, setStockCreations] = useState([])
+  const [stockDeletions, setStockDeletions] = useState([])
   const [cardingShifts, setCardingShifts] = useState([])
   const [balingRecords, setBalingRecords] = useState([])
   const [balingAssignments, setBalingAssignments] = useState([])
@@ -11900,6 +12118,7 @@ function App() {
       setPurificationReceipts,
       setCuttingRecords,
       setStockCreations,
+      setStockDeletions,
       setCardingShifts,
       setBalingRecords,
       setBalingAssignments,
@@ -11957,6 +12176,7 @@ function App() {
         purificationReceipts,
         cuttingRecords,
         stockCreations,
+        stockDeletions,
         cardingShifts,
         balingRecords,
         balingAssignments,
@@ -12001,6 +12221,7 @@ function App() {
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockDeletions,
       cardingShifts,
       balingRecords,
       balingAssignments,
@@ -12132,12 +12353,13 @@ function App() {
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockDeletions,
     })
     return Object.values(stockMap)
       .map((item) => ({ ...item, totalKg: Number(item.totalKg.toFixed(1)) }))
       .filter((item) => item.totalKg > 0)
       .sort((a, b) => b.totalKg - a.totalKg)
-  }, [dryingRecords, brushingStockMovements, brushingDailyRecords, balingRecords, invoiceStockIssues, purificationRuns, purificationReceipts, cuttingRecords, stockCreations, cardingShifts])
+  }, [dryingRecords, brushingStockMovements, brushingDailyRecords, balingRecords, invoiceStockIssues, purificationRuns, purificationReceipts, cuttingRecords, stockCreations, stockDeletions, cardingShifts])
   const invoiceStockCatalog = useMemo(
     () =>
       computeAbsoluteStockCatalog({
@@ -12152,6 +12374,7 @@ function App() {
         purificationReceipts,
         cuttingRecords,
         stockCreations,
+        stockDeletions,
         cardingShifts,
       }),
     [
@@ -12165,6 +12388,7 @@ function App() {
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockDeletions,
       cardingShifts,
     ],
   )
@@ -13971,6 +14195,47 @@ function App() {
     return applyStockLineDeletePlan(plan)
   }
 
+  function handleDeleteLooseStock(input) {
+    if (!canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)) {
+      return { ok: false, message: 'You do not have permission to delete stock.' }
+    }
+    const stockCode = String(input?.stockCode ?? '').trim()
+    const onHandKg = looseOnHandKg(availableLooseStockOptions, stockCode)
+    const normalized = normalizeLooseStockDeletion(input, { onHandKg })
+    if (normalized.error) {
+      return { ok: false, message: normalized.error }
+    }
+    const deletion = {
+      id: `STKDEL-${Date.now()}`,
+      ...normalized.value,
+      deletedById: currentUser?.id ?? '',
+      deletedByName: currentUser?.name ?? '',
+    }
+    persistDelayRef.current = 0
+    setStockDeletions((prev) => [deletion, ...prev])
+    return {
+      ok: true,
+      message: `Deleted ${deletion.quantityKg} kg of ${deletion.stockCode}.`,
+      deletion,
+    }
+  }
+
+  function handleUndoStockDeletion(deletionId) {
+    if (!canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)) {
+      return { ok: false, message: 'You do not have permission to restore deleted stock.' }
+    }
+    const existing = stockDeletions.find((item) => item.id === deletionId)
+    if (!existing) {
+      return { ok: false, message: 'Deleted stock record could not be found.' }
+    }
+    setStockDeletions((prev) => prev.filter((item) => item.id !== existing.id))
+    markEntitiesDeleted('stockDeletions', existing.id)
+    return {
+      ok: true,
+      message: `Restored ${existing.quantityKg} kg of ${existing.stockCode}.`,
+    }
+  }
+
   function handleDeleteBaledStock(baleSeriesCode, start, end) {
     if (!canDeleteStock(currentUser, dataEntryPermissionOverrides, employees)) {
       return { ok: false, message: 'You do not have permission to delete stock.' }
@@ -14157,6 +14422,7 @@ function App() {
       purificationReceipts,
       cuttingRecords,
       stockCreations,
+      stockDeletions,
       cardingShifts,
     })
     const stockValidationErrors = validateInvoiceStockLines(document.items, stockCatalog)
@@ -14607,7 +14873,12 @@ function App() {
           <Route
             path="/"
             element={
-              <HomePage employees={employees} records={records} clockedInIds={clockedInIds} />
+              <HomePage
+                employees={employees}
+                records={records}
+                clockedInIds={clockedInIds}
+                purificationRuns={purificationRuns}
+              />
             }
           />
           <Route path="/employees" element={<Navigate to="/attendance" replace />} />
@@ -15121,12 +15392,15 @@ function App() {
                 cuttingRecords={cuttingRecords}
                 cardingShifts={cardingShifts}
                 stockCreations={stockCreations}
+                stockDeletions={stockDeletions}
                 balingRecords={balingRecords}
                 silageRecords={silageRecords}
                 invoiceStockIssues={invoiceStockIssues}
                 invoiceDocuments={invoiceDocuments}
                 onDeleteBaledStock={handleDeleteBaledStock}
                 onDeleteSilageStock={handleDeleteSilageStock}
+                onDeleteLooseStock={handleDeleteLooseStock}
+                onUndoStockDeletion={handleUndoStockDeletion}
                 onApplyStockLineDelete={handleApplyStockLineDelete}
                 onCreateStock={handleCreateStock}
                 onDeleteStockCreation={handleDeleteStockCreation}
@@ -15144,7 +15418,12 @@ function App() {
           <Route
             path="*"
             element={
-              <HomePage employees={employees} records={records} clockedInIds={clockedInIds} />
+              <HomePage
+                employees={employees}
+                records={records}
+                clockedInIds={clockedInIds}
+                purificationRuns={purificationRuns}
+              />
             }
           />
         </Routes>
