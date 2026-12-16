@@ -152,7 +152,10 @@ import {
   LOOSE_STOCK_GRADES,
   buildCreatedBalingRecords,
   buildCreatedSilageRecords,
+  describeLooseStockCreateEffect,
+  looseOnHandKg,
   normalizeStockCreation,
+  projectLooseOnHandAfterCreate,
 } from './stockCreation.js'
 import {
   SILAGE_DRY_MATTER_OPTIONS,
@@ -10110,6 +10113,14 @@ function StockPage({
       .split(/[\s,]+/)
       .filter(Boolean),
   })
+  const createPreviewBeforeKg =
+    !createStockPreview.error && createStockPreview.value.stockForm === 'Loose'
+      ? looseOnHandKg(stockRows, createStockPreview.value.stockCode)
+      : null
+  const createPreviewAfterKg =
+    createPreviewBeforeKg == null
+      ? null
+      : projectLooseOnHandAfterCreate(createPreviewBeforeKg, createStockPreview.value.quantityKg)
   const visibleCreations = [...filteredStockCreations].sort((a, b) =>
     a.date === b.date ? b.id.localeCompare(a.id) : b.date.localeCompare(a.date),
   )
@@ -10205,7 +10216,9 @@ function StockPage({
         >
           <p className="inline-hint">
             Adds stock directly. It is not a production record. Use it for an opening balance or a
-            correction.
+            correction. Cut fibre must be <strong>Loose fibre</strong> with grade CUT and the length
+            in millimetres (for example CUT at 40 mm → 2026-027-CUT40). Carded bales are CAR stock,
+            not CUT — do not use Carded when correcting cut fibre on hand.
           </p>
           <form className="form-grid" onSubmit={handleSubmitCreateStock}>
             <label>
@@ -10285,6 +10298,12 @@ function StockPage({
                   onChange={(event) => updateCreateStockForm('quantityKg', event.target.value)}
                 />
               </label>
+            ) : null}
+            {createStockForm.stockForm === 'Loose' && createStockForm.grade === 'CUT' ? (
+              <p className="inline-hint full-width">
+                This adds loose cut fibre by weight. It is not a carded bale and does not create CAR
+                stock.
+              </p>
             ) : null}
             {createStockForm.stockForm === 'Baled' ? (
               <>
@@ -10366,7 +10385,9 @@ function StockPage({
             <p className="inline-hint">
               {createStockPreview.error
                 ? createStockPreview.error
-                : `This will add ${createStockPreview.value.quantityKg} kg as ${createStockPreview.value.stockCode}.`}
+                : createPreviewAfterKg == null
+                  ? `This will add ${createStockPreview.value.quantityKg} kg as ${createStockPreview.value.stockCode}.`
+                  : `This will add ${createStockPreview.value.quantityKg} kg as ${createStockPreview.value.stockCode}. On hand for that code: ${createPreviewBeforeKg.toLocaleString()} → ${createPreviewAfterKg.toLocaleString()} kg.`}
             </p>
             <div className="record-edit-actions">
               <button type="submit">Create stock</button>
@@ -13543,9 +13564,25 @@ function App() {
       }))
     }
     setStockCreations((prev) => [creation, ...prev])
+    if (creation.stockForm === 'Loose') {
+      const beforeKg = looseOnHandKg(availableLooseStockOptions, creation.stockCode)
+      const effect = describeLooseStockCreateEffect(
+        creation.stockCode,
+        beforeKg,
+        creation.quantityKg,
+      )
+      return {
+        ok: true,
+        message: `Created ${creation.quantityKg} kg as ${creation.stockCode}. ${effect}`,
+        stockCode: creation.stockCode,
+        beforeKg,
+        afterKg: projectLooseOnHandAfterCreate(beforeKg, creation.quantityKg),
+      }
+    }
     return {
       ok: true,
       message: `Created ${creation.quantityKg} kg as ${creation.stockCode}.`,
+      stockCode: creation.stockCode,
     }
   }
 
